@@ -7,7 +7,7 @@ and field researchers with unreliable internet. Flutter, Android first.
 ## Phases
 A (UI only): static mock data. Only package: go_router; use the bundled Inter font.
 B (functional): state with Provider (ChangeNotifier), never Riverpod or Bloc.
-  Local: sqflite, path, path_provider, uuid, shared_preferences.
+  Local: path, path_provider, uuid, shared_preferences.
   Export: excel, share_plus. Cloud: firebase_core, firebase_auth,
   cloud_firestore, connectivity_plus. Security: local_auth,
   sqflite_sqlcipher, flutter_secure_storage.
@@ -93,7 +93,6 @@ Summary: 100 entries; Fever 46, Cough 31, Headache 23; age average 41,
 - Field type list includes Checkboxes, with editable options.
 - Export copy never says the spreadsheet is encrypted.
 - Settings shows device encryption as an "Always on" row, not a switch.
-  (Real encryption arrives in the last Phase B chunk.)
 - Deleting a question or record asks for confirmation.
 - Sign-in fields start empty with hint text.
 

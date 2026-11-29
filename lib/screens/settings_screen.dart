@@ -7,6 +7,7 @@ import '../data/repositories/record_repository.dart';
 import '../data/repositories/template_repository.dart';
 import '../providers/auth_provider.dart';
 import '../providers/sync_provider.dart';
+import '../services/app_lock_service.dart';
 import '../theme/app_colors.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -17,8 +18,76 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _appLock = true;
+  final AppLockService _appLockService = AppLockService();
+  bool _appLock = false;
+  bool _appLockLoaded = false;
+  bool _appLockSaving = false;
   bool _signingOut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadAppLock());
+  }
+
+  Future<void> _loadAppLock() async {
+    try {
+      final enabled = await _appLockService.isEnabled();
+      if (!mounted) return;
+      setState(() {
+        _appLock = enabled;
+        _appLockLoaded = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _appLockLoaded = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not read app lock setting. $error')),
+      );
+    }
+  }
+
+  Future<void> _setAppLock(bool enabled) async {
+    if (_appLockSaving) return;
+    if (enabled) {
+      final supported = await _appLockService.isDeviceSupported();
+      if (!mounted) return;
+      if (!supported) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Screen lock required'),
+            content: const Text(
+              'App lock needs a screen lock on this device. Set a PIN, '
+              'pattern, password, or biometric in system settings, then try '
+              'again.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
+
+    setState(() => _appLockSaving = true);
+    try {
+      await _appLockService.setEnabled(enabled);
+      if (!mounted) return;
+      setState(() => _appLock = enabled);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update app lock. $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _appLockSaving = false);
+    }
+  }
 
   Future<void> _signOut() async {
     final pendingCount =
@@ -195,16 +264,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   _SwitchRow(
                     title: 'App lock',
-                    subtitle: 'Require PIN or biometrics on launch',
+                    subtitle: _appLockLoaded
+                        ? 'Require screen lock or biometrics on launch'
+                        : 'Checking device security...',
                     value: _appLock,
-                    onChanged: (value) {
-                      setState(() => _appLock = value);
-                    },
+                    onChanged: _appLockLoaded && !_appLockSaving
+                        ? (value) => unawaited(_setAppLock(value))
+                        : null,
                   ),
                   const Divider(height: 1, color: AppColors.line),
                   const _AlwaysOnRow(
                     title: 'Encrypt data on this device',
-                    subtitle: 'AES-256 local storage protection',
+                    subtitle: 'SQLCipher AES-256 encryption for local data',
                   ),
                 ],
               ),
@@ -248,7 +319,7 @@ class _SwitchRow extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {

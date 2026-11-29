@@ -9,12 +9,19 @@ import 'providers/record_provider.dart';
 import 'providers/sync_provider.dart';
 import 'providers/template_provider.dart';
 import 'router/app_router.dart';
+import 'services/app_lock_service.dart';
 import 'theme/app_theme.dart';
+import 'widgets/app_lock_gate.dart';
 
 class SyncLeafApp extends StatefulWidget {
-  const SyncLeafApp({super.key, required this.authProvider});
+  const SyncLeafApp({
+    super.key,
+    required this.authProvider,
+    required this.appLockService,
+  });
 
   final AuthProvider authProvider;
+  final AppLockService appLockService;
 
   @override
   State<SyncLeafApp> createState() => _SyncLeafAppState();
@@ -31,48 +38,53 @@ class _SyncLeafAppState extends State<SyncLeafApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
-      providers: [
-        ChangeNotifierProvider<AuthProvider>.value(value: widget.authProvider),
-        ChangeNotifierProxyProvider<AuthProvider, SyncProvider>(
-          create: (_) => SyncProvider(),
-          update: (_, auth, sync) {
-            final provider = sync ?? SyncProvider();
-            unawaited(provider.setActiveOwner(auth.user?.uid));
-            return provider;
-          },
+    return AppLockGate(
+      appLockService: widget.appLockService,
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(
+            value: widget.authProvider,
+          ),
+          ChangeNotifierProxyProvider<AuthProvider, SyncProvider>(
+            create: (_) => SyncProvider(),
+            update: (_, auth, sync) {
+              final provider = sync ?? SyncProvider();
+              unawaited(provider.setActiveOwner(auth.user?.uid));
+              return provider;
+            },
+          ),
+          ChangeNotifierProxyProvider2<
+            AuthProvider,
+            SyncProvider,
+            TemplateProvider
+          >(
+            create: (_) => TemplateProvider(),
+            update: (_, auth, sync, templates) {
+              final provider = templates ?? TemplateProvider();
+              provider.setActiveOwner(auth.user?.uid);
+              provider.setLocalDataChangedCallback(sync.localDataChanged);
+              return provider;
+            },
+          ),
+          ChangeNotifierProxyProvider2<
+            AuthProvider,
+            SyncProvider,
+            RecordProvider
+          >(
+            create: (_) => RecordProvider(),
+            update: (_, auth, sync, records) {
+              final provider = records ?? RecordProvider();
+              provider.setActiveOwner(auth.user?.uid);
+              provider.setLocalDataChangedCallback(sync.localDataChanged);
+              return provider;
+            },
+          ),
+        ],
+        child: MaterialApp.router(
+          title: 'SyncLeaf',
+          theme: AppTheme.light,
+          routerConfig: _router,
         ),
-        ChangeNotifierProxyProvider2<
-          AuthProvider,
-          SyncProvider,
-          TemplateProvider
-        >(
-          create: (_) => TemplateProvider(),
-          update: (_, auth, sync, templates) {
-            final provider = templates ?? TemplateProvider();
-            provider.setActiveOwner(auth.user?.uid);
-            provider.setLocalDataChangedCallback(sync.localDataChanged);
-            return provider;
-          },
-        ),
-        ChangeNotifierProxyProvider2<
-          AuthProvider,
-          SyncProvider,
-          RecordProvider
-        >(
-          create: (_) => RecordProvider(),
-          update: (_, auth, sync, records) {
-            final provider = records ?? RecordProvider();
-            provider.setActiveOwner(auth.user?.uid);
-            provider.setLocalDataChangedCallback(sync.localDataChanged);
-            return provider;
-          },
-        ),
-      ],
-      child: MaterialApp.router(
-        title: 'SyncLeaf',
-        theme: AppTheme.light,
-        routerConfig: _router,
       ),
     );
   }
