@@ -372,7 +372,7 @@ class AppDatabase {
         for (final table in _tables) {
           if (!await _tableExists(legacy, table)) continue;
           final legacyColumns = await _tableColumns(legacy, table);
-          final secureColumns = await _tableColumns(target, table);
+          final secureColumns = await _tableColumns(transaction, table);
           final columns = legacyColumns
               .where(secureColumns.contains)
               .toList(growable: false);
@@ -437,7 +437,7 @@ class AppDatabase {
     return rows.isNotEmpty;
   }
 
-  Future<List<String>> _tableColumns(Database db, String table) async {
+  Future<List<String>> _tableColumns(DatabaseExecutor db, String table) async {
     final rows = await db.rawQuery('PRAGMA table_info($table)');
     return rows.map((row) => row['name'] as String).toList(growable: false);
   }
