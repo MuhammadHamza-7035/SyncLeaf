@@ -1,17 +1,111 @@
-# syncleaf
+# SyncLeaf
 
-A new Flutter project.
+An offline-first form builder and field data collection app, built with Flutter for healthcare workers and field researchers who work with unreliable internet. Developed as a university Flutter semester project.
 
-## Getting Started
+## Features
 
-This project is a starting point for a Flutter application.
+- **Form builder:** create reusable templates with short text, long text, number, date and checkbox questions; reorder, duplicate and preview them.
+- **Template versioning:** changing the questions of a template that has records creates a new version, so older records keep their original structure.
+- **Offline data entry:** input validation and automatic draft saving.
+- **Record management:** search, view, edit and delete records.
+- **Summary and export:** totals, checkbox percentages and number statistics, exported to Excel (`.xlsx`).
+- **Cloud sync:** uploads to Cloud Firestore with pending, synced and failed statuses, automatic retry and a manual **Retry now** button.
+- **Security:** email/password sign-in, encrypted local database and optional app lock (biometrics or device PIN).
 
-A few resources to get you started if this is your first Flutter project:
+## Tech stack
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+| Area | Packages |
+| --- | --- |
+| Framework | Flutter (Dart) |
+| State management | `provider` |
+| Navigation | `go_router` |
+| Local database | `sqflite_sqlcipher`, `flutter_secure_storage` |
+| Cloud | `firebase_core`, `firebase_auth`, `cloud_firestore` |
+| Connectivity and settings | `connectivity_plus`, `shared_preferences` |
+| App lock | `local_auth` |
+| Export | `excel`, `share_plus`, `path_provider` |
+| Testing | `flutter_test`, `sqflite_common_ffi` |
+| Font | Inter (bundled) |
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Getting started
+
+### Requirements
+
+- Flutter SDK
+- An Android device or emulator
+- A Firebase project
+- [Firebase CLI](https://firebase.google.com/docs/cli) and FlutterFire CLI
+
+### 1. Clone and install
+
+```bash
+git clone https://github.com/<your-username>/syncleaf.git
+cd syncleaf
+flutter pub get
+```
+
+### 2. Connect Firebase
+
+```bash
+firebase login
+dart pub global activate flutterfire_cli
+flutterfire configure
+```
+
+Then, in the Firebase console:
+
+1. Enable **Email/Password** under Authentication.
+2. Add a user under **Authentication > Users**. The app has no sign-up screen.
+3. Create a **Firestore Database**.
+
+Publish the security rules, which limit each user to their own data:
+
+```bash
+firebase deploy --project <your-project-id> --only firestore:rules
+```
+
+### 3. Run
+
+```bash
+flutter run
+```
+
+The first sign-in needs an internet connection. After that, the app works offline.
+
+## Testing and building
+
+```bash
+flutter analyze
+flutter test
+flutter build apk --release
+```
+
+## Project structure
+
+```text
+lib/
+  data/
+    local/          Encrypted database and migration
+    repositories/   Template and record storage
+  models/           Data models
+  providers/        App state
+  router/           Routes
+  screens/          App screens
+  services/         Authentication, sync, export and app lock
+  theme/            Colors and theme
+  widgets/          Shared UI components
+assets/fonts/       Inter font files
+test/               Automated tests
+firestore.rules     Cloud access rules
+```
+
+## How sync works
+
+The local database is the source of truth. New and changed data is marked **pending** and uploaded when the device is online and automatic retry is enabled. Successful uploads become **synced**; unsuccessful ones become **failed** and can be retried.
+
+## Limitations
+
+- Sync does not run in the background while the app is closed.
+- Exported Excel files are **not encrypted**.
+- Developed for Android; other platforms are not verified.
+- This is an academic project and has not been audited for use with real patient data.
