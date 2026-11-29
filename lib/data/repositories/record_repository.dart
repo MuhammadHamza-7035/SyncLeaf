@@ -1,0 +1,281 @@
+import 'dart:convert';
+
+import 'package:sqflite/sqflite.dart';
+
+import '../../models/form_question.dart';
+import '../../models/form_record.dart';
+import '../local/app_database.dart';
+
+class RecordDetails {
+  const RecordDetails({required this.record, required this.questions});
+
+  final FormRecord record;
+  final List<FormQuestion> questions;
+}
+
+class RecordRepository {
+  RecordRepository({AppDatabase? database})
+    : _database = database ?? AppDatabase.instance;
+
+  final AppDatabase _database;
+
+  Future<int?> getCurrentTemplateVersion(String templateId) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return null;
+    final db = await _database.database;
+    final rows = await db.query(
+      'templates',
+      columns: const ['current_version'],
+      where: 'id = ? AND owner_uid = ? AND deleted = 0',
+      whereArgs: [templateId, ownerUid],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['current_version'] as int;
+  }
+
+  Future<List<FormQuestion>> getQuestions(
+    String templateId,
+    int version,
+  ) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return const [];
+    final db = await _database.database;
+    final rows = await db.query(
+      'template_versions',
+      columns: const ['questions_json'],
+      where: 'template_id = ? AND owner_uid = ? AND version = ?',
+      whereArgs: [templateId, ownerUid, version],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const [];
+
+    final jsonValue = jsonDecode(rows.first['questions_json'] as String);
+    if (jsonValue is! List) return const [];
+    return jsonValue
+        .whereType<Map>()
+        .map((item) => _questionFromMap(Map<String, dynamic>.from(item)))
+        .toList();
+  }
+
+  Future<List<FormRecord>> getRecords(String templateId) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return const [];
+    final db = await _database.database;
+    final rows = await db.query(
+      'records',
+      where: 'template_id = ? AND owner_uid = ? AND deleted = 0',
+      whereArgs: [templateId, ownerUid],
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(_recordFromRow).toList();
+  }
+
+  Future<FormRecord?> getRecord(String templateId, String recordId) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return null;
+    final db = await _database.database;
+    final rows = await db.query(
+      'records',
+      where: 'template_id = ? AND owner_uid = ? AND id = ? AND deleted = 0',
+      whereArgs: [templateId, ownerUid, recordId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _recordFromRow(rows.first);
+  }
+
+  Future<RecordDetails?> getRecordDetails(
+    String templateId,
+    String recordId,
+  ) async {
+    final record = await getRecord(templateId, recordId);
+    if (record == null) return null;
+    final questions = await getQuestions(
+      record.templateId,
+      record.templateVersion,
+    );
+    return RecordDetails(record: record, questions: questions);
+  }
+
+  Future<Map<String, Object?>?> getDraft(String templateId) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return null;
+    final db = await _database.database;
+    final rows = await db.query(
+      'record_drafts',
+      columns: const ['answers_json'],
+      where: 'template_id = ? AND owner_uid = ?',
+      whereArgs: [templateId, ownerUid],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final decoded = jsonDecode(rows.first['answers_json'] as String);
+    if (decoded is! Map) return null;
+    return Map<String, Object?>.from(decoded);
+  }
+
+  Future<void> saveDraft(
+    String templateId,
+    Map<String, Object?> answers,
+  ) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    await db.insert('record_drafts', {
+      'template_id': templateId,
+      'owner_uid': ownerUid,
+      'answers_json': jsonEncode(answers),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> clearDraft(String templateId) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return;
+    final db = await _database.database;
+    await db.delete(
+      'record_drafts',
+      where: 'template_id = ? AND owner_uid = ?',
+      whereArgs: [templateId, ownerUid],
+    );
+  }
+
+  Future<FormRecord> createRecord({
+    required String id,
+    required String templateId,
+    required int templateVersion,
+    required Map<String, Object?> answers,
+  }) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.insert('records', {
+        'id': id,
+        'template_id': templateId,
+        'owner_uid': ownerUid,
+        'template_version': templateVersion,
+        'answers_json': jsonEncode(answers),
+        'created_at': now,
+        'updated_at': now,
+        'sync_status': SyncStatus.pending.name,
+        'deleted': 0,
+      });
+      await txn.delete(
+        'record_drafts',
+        where: 'template_id = ? AND owner_uid = ?',
+        whereArgs: [templateId, ownerUid],
+      );
+    });
+    return (await getRecord(templateId, id))!;
+  }
+
+  Future<FormRecord> updateRecord({
+    required String templateId,
+    required String recordId,
+    required Map<String, Object?> answers,
+  }) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final record = await getRecord(templateId, recordId);
+    if (record == null) throw StateError('Record not found.');
+
+    await db.update(
+      'records',
+      {
+        'answers_json': jsonEncode(answers),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'sync_status': SyncStatus.pending.name,
+      },
+      where: 'template_id = ? AND owner_uid = ? AND id = ? AND deleted = 0',
+      whereArgs: [templateId, ownerUid, recordId],
+    );
+    return (await getRecord(templateId, recordId))!;
+  }
+
+  Future<void> deleteRecord(String templateId, String recordId) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    await db.update(
+      'records',
+      {
+        'deleted': 1,
+        'sync_status': SyncStatus.pending.name,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'template_id = ? AND owner_uid = ? AND id = ? AND deleted = 0',
+      whereArgs: [templateId, ownerUid, recordId],
+    );
+  }
+
+  Future<int> pendingCount() async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return 0;
+    final db = await _database.database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS count FROM records '
+      'WHERE owner_uid = ? AND sync_status = ?',
+      [ownerUid, SyncStatus.pending.name],
+    );
+    return (rows.first['count'] as num?)?.toInt() ?? 0;
+  }
+
+  String _requireOwner() {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) {
+      throw StateError('A signed-in user is required for record changes.');
+    }
+    return ownerUid;
+  }
+
+  Future<String> getTitle(FormRecord record) async {
+    final questions = await getQuestions(
+      record.templateId,
+      record.templateVersion,
+    );
+    for (final question in questions) {
+      if (question.type != QuestionType.shortText) continue;
+      final value = record.answers[question.id]?.toString().trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return 'Untitled record';
+  }
+
+  FormRecord _recordFromRow(Map<String, Object?> row) {
+    final rawAnswers = jsonDecode(row['answers_json'] as String);
+    final answers = rawAnswers is Map
+        ? Map<String, Object?>.from(rawAnswers)
+        : <String, Object?>{};
+    final status = SyncStatus.values.firstWhere(
+      (value) => value.name == row['sync_status'],
+      orElse: () => SyncStatus.pending,
+    );
+    return FormRecord(
+      id: row['id'] as String,
+      templateId: row['template_id'] as String,
+      templateVersion: row['template_version'] as int,
+      answers: answers,
+      createdAt: DateTime.parse(row['created_at'] as String),
+      syncStatus: status,
+    );
+  }
+
+  FormQuestion _questionFromMap(Map<String, dynamic> map) {
+    final type = QuestionType.values.firstWhere(
+      (value) => value.name == map['type'],
+      orElse: () => QuestionType.shortText,
+    );
+    final rawOptions = map['options'];
+    return FormQuestion(
+      id: map['id'] as String,
+      label: map['label'] as String,
+      type: type,
+      required: map['required'] == true,
+      options: rawOptions is List
+          ? rawOptions.map((item) => item.toString()).toList()
+          : const [],
+      min: map['min'] is num ? map['min'] as num : null,
+      max: map['max'] is num ? map['max'] as num : null,
+    );
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "80550076970",
+    "project_id": "syncleaf-a5d21",
+    "storage_bucket": "syncleaf-a5d21.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:80550076970:android:356f35b11c3ddc39cdd953",
+        "android_client_info": {
+          "package_name": "com.example.syncleaf"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBthGDSOkHuAfJZ7_U0gFY_4Vb6cm97ERg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
