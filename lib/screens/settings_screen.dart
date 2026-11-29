@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../data/repositories/record_repository.dart';
 import '../data/repositories/template_repository.dart';
 import '../providers/auth_provider.dart';
+import '../providers/sync_provider.dart';
 import '../theme/app_colors.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -16,7 +17,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _retryAutomatically = true;
   bool _appLock = true;
   bool _signingOut = false;
 
@@ -67,6 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final sync = context.watch<SyncProvider>();
     return Scaffold(
       body: SafeArea(
         child: ListView(
@@ -175,10 +176,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: _SwitchRow(
                 title: 'Retry automatically when online',
                 subtitle: 'Uploads queued records on reconnect',
-                value: _retryAutomatically,
-                onChanged: (value) {
-                  setState(() => _retryAutomatically = value);
-                },
+                value: sync.retryAutomatically,
+                onChanged: (value) => unawaited(
+                  context.read<SyncProvider>().setRetryAutomatically(value),
+                ),
               ),
             ),
             const SizedBox(height: 8),

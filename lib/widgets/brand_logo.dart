@@ -28,13 +28,15 @@ class BrandLogo extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        Text(
-          'SyncLeaf',
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: AppColors.ink,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.6,
-              ),
+        Flexible(
+          child: Text(
+            'SyncLeaf',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              color: AppColors.ink,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.6,
+            ),
+          ),
         ),
       ],
     );

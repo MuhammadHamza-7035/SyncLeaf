@@ -1,1 +1,28 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"syncleaf-a5d21","appId":"1:80550076970:android:356f35b11c3ddc39cdd953","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"syncleaf-a5d21","configurations":{"android":"1:80550076970:android:356f35b11c3ddc39cdd953","ios":"1:80550076970:ios:fea58eb0daa49999cdd953","macos":"1:80550076970:ios:fea58eb0daa49999cdd953","web":"1:80550076970:web:f830ea30758938b6cdd953","windows":"1:80550076970:web:9dc8aa9e808beb3fcdd953"}}}}}}
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "syncleaf-a5d21",
+          "appId": "1:80550076970:android:356f35b11c3ddc39cdd953",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "syncleaf-a5d21",
+          "configurations": {
+            "android": "1:80550076970:android:356f35b11c3ddc39cdd953",
+            "ios": "1:80550076970:ios:fea58eb0daa49999cdd953",
+            "macos": "1:80550076970:ios:fea58eb0daa49999cdd953",
+            "web": "1:80550076970:web:f830ea30758938b6cdd953",
+            "windows": "1:80550076970:web:9dc8aa9e808beb3fcdd953"
+          }
+        }
+      }
+    }
+  }
+}

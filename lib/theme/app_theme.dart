@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'app_colors.dart';
 
 abstract final class AppTheme {
   static ThemeData get light {
-    final fontFamily = GoogleFonts.poppins().fontFamily;
+    const fontFamily = 'Inter';
     final textTheme = ThemeData.light().textTheme.apply(
       fontFamily: fontFamily,
       bodyColor: AppColors.ink,
@@ -18,7 +17,7 @@ abstract final class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
-      fontFamily: GoogleFonts.poppins().fontFamily,
+      fontFamily: fontFamily,
       scaffoldBackgroundColor: AppColors.screen,
       colorScheme: ColorScheme.fromSeed(
         seedColor: AppColors.teal,

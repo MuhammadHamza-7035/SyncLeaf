@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'providers/auth_provider.dart';
 import 'providers/record_provider.dart';
+import 'providers/sync_provider.dart';
 import 'providers/template_provider.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
@@ -31,19 +34,37 @@ class _SyncLeafAppState extends State<SyncLeafApp> {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider<AuthProvider>.value(value: widget.authProvider),
-        ChangeNotifierProxyProvider<AuthProvider, TemplateProvider>(
-          create: (_) => TemplateProvider(),
-          update: (_, auth, templates) {
-            final provider = templates ?? TemplateProvider();
-            provider.setActiveOwner(auth.user?.uid);
+        ChangeNotifierProxyProvider<AuthProvider, SyncProvider>(
+          create: (_) => SyncProvider(),
+          update: (_, auth, sync) {
+            final provider = sync ?? SyncProvider();
+            unawaited(provider.setActiveOwner(auth.user?.uid));
             return provider;
           },
         ),
-        ChangeNotifierProxyProvider<AuthProvider, RecordProvider>(
+        ChangeNotifierProxyProvider2<
+          AuthProvider,
+          SyncProvider,
+          TemplateProvider
+        >(
+          create: (_) => TemplateProvider(),
+          update: (_, auth, sync, templates) {
+            final provider = templates ?? TemplateProvider();
+            provider.setActiveOwner(auth.user?.uid);
+            provider.setLocalDataChangedCallback(sync.localDataChanged);
+            return provider;
+          },
+        ),
+        ChangeNotifierProxyProvider2<
+          AuthProvider,
+          SyncProvider,
+          RecordProvider
+        >(
           create: (_) => RecordProvider(),
-          update: (_, auth, records) {
+          update: (_, auth, sync, records) {
             final provider = records ?? RecordProvider();
             provider.setActiveOwner(auth.user?.uid);
+            provider.setLocalDataChangedCallback(sync.localDataChanged);
             return provider;
           },
         ),

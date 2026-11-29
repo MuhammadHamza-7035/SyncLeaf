@@ -3,8 +3,27 @@ import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/form_question.dart';
+import '../../models/form_record.dart';
 import '../../models/form_template.dart';
 import '../local/app_database.dart';
+
+class TemplateSyncItem {
+  const TemplateSyncItem({
+    required this.id,
+    required this.name,
+    required this.currentVersion,
+    required this.updatedAt,
+    required this.deleted,
+    required this.status,
+  });
+
+  final String id;
+  final String name;
+  final int currentVersion;
+  final String updatedAt;
+  final bool deleted;
+  final SyncStatus status;
+}
 
 class TemplateRepository {
   TemplateRepository({AppDatabase? database})
@@ -77,13 +96,99 @@ class TemplateRepository {
     );
   }
 
+  Future<List<TemplateSyncItem>> getSyncItems({bool includeAll = false}) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return const [];
+    final db = await _database.database;
+    final rows = await db.query(
+      'templates',
+      where: includeAll
+          ? 'owner_uid = ?'
+          : 'owner_uid = ? AND sync_status IN (?, ?)',
+      whereArgs: includeAll
+          ? [ownerUid]
+          : [ownerUid, SyncStatus.pending.name, SyncStatus.failed.name],
+      orderBy: 'updated_at ASC',
+    );
+    return rows
+        .map(
+          (row) => TemplateSyncItem(
+            id: row['id'] as String,
+            name: row['name'] as String,
+            currentVersion: row['current_version'] as int,
+            updatedAt: row['updated_at'] as String,
+            deleted: row['deleted'] == 1,
+            status: SyncStatus.values.firstWhere(
+              (status) => status.name == row['sync_status'],
+              orElse: () => SyncStatus.pending,
+            ),
+          ),
+        )
+        .toList();
+  }
+
+  Future<List<FormQuestion>> getAllQuestions(String templateId) async {
+    final versions = await getVersions(templateId);
+    final questions = <FormQuestion>[];
+    for (final version in versions) {
+      questions.addAll(await getQuestions(templateId, version));
+    }
+    return questions;
+  }
+
+  Future<bool> setSyncStatus(
+    String id,
+    SyncStatus status, {
+    required String expectedUpdatedAt,
+  }) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final changed = await db.update(
+      'templates',
+      {'sync_status': status.name},
+      where: 'id = ? AND owner_uid = ? AND updated_at = ?',
+      whereArgs: [id, ownerUid, expectedUpdatedAt],
+    );
+    return changed > 0;
+  }
+
+  Future<void> markAllPending() async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    await db.update(
+      'templates',
+      {'sync_status': SyncStatus.pending.name},
+      where: 'owner_uid = ?',
+      whereArgs: [ownerUid],
+    );
+  }
+
+  Future<Map<SyncStatus, int>> syncCounts() async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return const {};
+    final db = await _database.database;
+    final rows = await db.rawQuery(
+      'SELECT sync_status, COUNT(*) AS count FROM templates '
+      'WHERE owner_uid = ? GROUP BY sync_status',
+      [ownerUid],
+    );
+    return {
+      for (final row in rows)
+        SyncStatus.values.firstWhere(
+          (status) => status.name == row['sync_status'],
+          orElse: () => SyncStatus.pending,
+        ): (row['count'] as num)
+            .toInt(),
+    };
+  }
+
   Future<int> pendingCount() async {
     final ownerUid = _database.ownerUid;
     if (ownerUid == null) return 0;
     final db = await _database.database;
     final rows = await db.rawQuery(
       'SELECT COUNT(*) AS count FROM templates '
-      'WHERE owner_uid = ? AND sync_status = ? AND deleted = 0',
+      'WHERE owner_uid = ? AND sync_status = ?',
       [ownerUid, 'pending'],
     );
     return (rows.first['count'] as num?)?.toInt() ?? 0;

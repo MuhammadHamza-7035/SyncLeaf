@@ -96,7 +96,7 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const BrandLogo(compact: true),
+                    const Flexible(child: BrandLogo(compact: true)),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,

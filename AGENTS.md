@@ -5,7 +5,7 @@ Offline-first form builder and field data collection app for healthcare workers
 and field researchers with unreliable internet. Flutter, Android first.
 
 ## Phases
-A (UI only): static mock data. Only packages: go_router, google_fonts.
+A (UI only): static mock data. Only package: go_router; use the bundled Inter font.
 B (functional): state with Provider (ChangeNotifier), never Riverpod or Bloc.
   Local: sqflite, path, path_provider, uuid, shared_preferences.
   Export: excel, share_plus. Cloud: firebase_core, firebase_auth,
@@ -24,7 +24,8 @@ Never hand-write version numbers.
   tealSoft #E3F2F0, lime #B8ED75, line #DBE5E3, screen #F6F9F8,
   surface #FFFFFF, warningBg #FFF3DA, warningInk #8A5A10, error #C93B3B,
   errorBg #FDECEC, successBg #E2F5EB, successInk #16653E.
-- Material 3, Poppins. Radius: cards 18, buttons 14, inputs 12.
+- Material 3, Inter. Bundle from `assets/fonts/`: Regular (400), Medium (500),
+  SemiBold (600), Bold (700). Radius: cards 18, buttons 14, inputs 12.
   Primary buttons 48 high. All tap targets at least 48.
 - Logo icon: Icons.eco_outlined. Use SafeArea. No overflow at 360 width.
 - Bottom nav (Templates, Sync, Settings) only on those three screens.

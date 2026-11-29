@@ -16,6 +16,7 @@ class TemplateProvider extends ChangeNotifier {
 
   List<FormTemplate> _templates = [];
   String? _ownerUid;
+  Future<void> Function()? _onLocalDataChanged;
   bool _loading = false;
   String? _error;
 
@@ -35,6 +36,10 @@ class TemplateProvider extends ChangeNotifier {
       return;
     }
     unawaited(load());
+  }
+
+  void setLocalDataChangedCallback(Future<void> Function() callback) {
+    _onLocalDataChanged = callback;
   }
 
   Future<void> load() async {
@@ -77,6 +82,7 @@ class TemplateProvider extends ChangeNotifier {
         name: name,
         questions: questions,
       );
+      await _onLocalDataChanged?.call();
       await load();
       return template;
     } catch (error) {
@@ -97,6 +103,7 @@ class TemplateProvider extends ChangeNotifier {
         name: name,
         questions: questions,
       );
+      await _onLocalDataChanged?.call();
       await load();
       return template;
     } catch (error) {
@@ -109,6 +116,7 @@ class TemplateProvider extends ChangeNotifier {
   Future<FormTemplate?> duplicateTemplate(FormTemplate source) async {
     try {
       final duplicate = await _repository.duplicateTemplate(source);
+      await _onLocalDataChanged?.call();
       await load();
       return duplicate;
     } catch (error) {

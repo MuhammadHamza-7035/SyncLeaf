@@ -13,6 +13,20 @@ class RecordDetails {
   final List<FormQuestion> questions;
 }
 
+class RecordSyncItem {
+  const RecordSyncItem({
+    required this.record,
+    required this.updatedAt,
+    required this.deleted,
+    required this.title,
+  });
+
+  final FormRecord record;
+  final String updatedAt;
+  final bool deleted;
+  final String title;
+}
+
 class RecordRepository {
   RecordRepository({AppDatabase? database})
     : _database = database ?? AppDatabase.instance;
@@ -206,6 +220,81 @@ class RecordRepository {
       where: 'template_id = ? AND owner_uid = ? AND id = ? AND deleted = 0',
       whereArgs: [templateId, ownerUid, recordId],
     );
+  }
+
+  Future<List<RecordSyncItem>> getSyncItems({bool includeAll = false}) async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return const [];
+    final db = await _database.database;
+    final rows = await db.query(
+      'records',
+      where: includeAll
+          ? 'owner_uid = ?'
+          : 'owner_uid = ? AND sync_status IN (?, ?)',
+      whereArgs: includeAll
+          ? [ownerUid]
+          : [ownerUid, SyncStatus.pending.name, SyncStatus.failed.name],
+      orderBy: 'created_at ASC',
+    );
+    final items = <RecordSyncItem>[];
+    for (final row in rows) {
+      final record = _recordFromRow(row);
+      items.add(
+        RecordSyncItem(
+          record: record,
+          updatedAt: row['updated_at'] as String,
+          deleted: row['deleted'] == 1,
+          title: await getTitle(record),
+        ),
+      );
+    }
+    return items;
+  }
+
+  Future<bool> setSyncStatus(
+    String id,
+    SyncStatus status, {
+    required String expectedUpdatedAt,
+  }) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final changed = await db.update(
+      'records',
+      {'sync_status': status.name},
+      where: 'id = ? AND owner_uid = ? AND updated_at = ?',
+      whereArgs: [id, ownerUid, expectedUpdatedAt],
+    );
+    return changed > 0;
+  }
+
+  Future<void> markAllPending() async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    await db.update(
+      'records',
+      {'sync_status': SyncStatus.pending.name},
+      where: 'owner_uid = ?',
+      whereArgs: [ownerUid],
+    );
+  }
+
+  Future<Map<SyncStatus, int>> syncCounts() async {
+    final ownerUid = _database.ownerUid;
+    if (ownerUid == null) return const {};
+    final db = await _database.database;
+    final rows = await db.rawQuery(
+      'SELECT sync_status, COUNT(*) AS count FROM records '
+      'WHERE owner_uid = ? GROUP BY sync_status',
+      [ownerUid],
+    );
+    return {
+      for (final row in rows)
+        SyncStatus.values.firstWhere(
+          (status) => status.name == row['sync_status'],
+          orElse: () => SyncStatus.pending,
+        ): (row['count'] as num)
+            .toInt(),
+    };
   }
 
   Future<int> pendingCount() async {

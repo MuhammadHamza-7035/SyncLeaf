@@ -19,6 +19,7 @@ class RecordProvider extends ChangeNotifier {
   final Map<String, String> _listErrors = {};
   final Map<String, String> _detailErrors = {};
   String? _ownerUid;
+  Future<void> Function()? _onLocalDataChanged;
   String? _error;
 
   String? get error => _error;
@@ -52,6 +53,10 @@ class RecordProvider extends ChangeNotifier {
     _detailErrors.clear();
     _error = null;
     notifyListeners();
+  }
+
+  void setLocalDataChangedCallback(Future<void> Function() callback) {
+    _onLocalDataChanged = callback;
   }
 
   Future<void> loadRecords(String templateId) async {
@@ -132,6 +137,7 @@ class RecordProvider extends ChangeNotifier {
         answers: answers,
       );
       _error = null;
+      await _onLocalDataChanged?.call();
       await loadRecords(templateId);
       return record;
     } catch (error) {
@@ -153,6 +159,7 @@ class RecordProvider extends ChangeNotifier {
         answers: answers,
       );
       _error = null;
+      await _onLocalDataChanged?.call();
       await loadRecords(templateId);
       await loadDetail(templateId, recordId);
       return record;
@@ -169,6 +176,7 @@ class RecordProvider extends ChangeNotifier {
   }) async {
     try {
       await _repository.deleteRecord(templateId, recordId);
+      await _onLocalDataChanged?.call();
       _details.remove(recordId);
       _detailErrors.remove(recordId);
       await loadRecords(templateId);
