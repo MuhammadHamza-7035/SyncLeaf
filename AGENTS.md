@@ -13,6 +13,7 @@ B (functional): state with Provider (ChangeNotifier), never Riverpod or Bloc.
   sqflite_sqlcipher, flutter_secure_storage.
 Add a package only in the chunk that needs it, with `flutter pub add`.
 Never hand-write version numbers.
+Chunks N1 to N6 after B6 are new features. The Phase A mock-data rules do not apply to them.
 
 ## Visual rules
 - Design file: design/syncleaf.html. Never read all of it. Read only the part
@@ -43,6 +44,7 @@ Phase B: lib/data/local/app_database.dart, lib/data/repositories/,
 
 ## Screens in lib/screens/ (file: class and constructor)
 sign_in_screen.dart: SignInScreen()
+register_screen.dart: RegisterScreen()
 templates_screen.dart: TemplatesScreen()
 form_builder_screen.dart: FormBuilderScreen({String? templateId})
 preview_screen.dart: PreviewScreen({required String templateId})
@@ -55,6 +57,7 @@ settings_screen.dart: SettingsScreen()
 
 ## Routes (declare "new" before ":id" routes)
 /sign-in
+/register
 /templates, /sync, /settings   (shell route with bottom nav)
 /templates/new
 /templates/:templateId/edit
@@ -106,3 +109,18 @@ Summary: 100 entries; Fever 46, Cough 31, Headache 23; age average 41,
 - If the same error survives 3 attempts, stop and report it.
 - End with a short list of files changed.
 - Age error text: "Age must be between 0 and 120."
+
+## graphify
+This project has a code graph in graphify-out/.
+- Before searching or reading many files, run `graphify query "<question>"`.
+- Use `graphify explain "<name>"` for one class or function, and `graphify path "<A>" "<B>"` to see how two things connect.
+- Open only the files the results point to. Read the current code before editing it.
+- If the graph doesn't answer the question or looks outdated, search the files normally.
+- Don't read graphify-out/graph.json or graph.html directly, and don't edit anything in graphify-out/.
+- After changing code, run `graphify update .`
+
+## Reply style
+- Be concise. No introductions or repeated summaries.
+- Don't paste unchanged code or whole files in replies.
+- End with: files changed, commands run, errors, and how to test.
+- Never shorten or omit code written to files.

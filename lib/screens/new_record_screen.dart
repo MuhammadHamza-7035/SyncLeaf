@@ -31,6 +31,7 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
   final Map<String, TextEditingController> _controllers = {};
   final Set<String> _touched = {};
   bool _loading = true;
+  bool _notFound = false;
   bool _saving = false;
   bool _submitted = false;
   String? _loadError;
@@ -45,6 +46,7 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
   Future<void> _initialize() async {
     setState(() {
       _loading = true;
+      _notFound = false;
       _loadError = null;
     });
     try {
@@ -52,7 +54,12 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
       final recordProvider = context.read<RecordProvider>();
       final template = await templateProvider.getTemplate(widget.templateId);
       if (template == null) {
-        throw StateError('Template not found.');
+        if (!mounted) return;
+        setState(() {
+          _notFound = true;
+          _loading = false;
+        });
+        return;
       }
 
       FormRecord? record;
@@ -63,7 +70,14 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
           widget.templateId,
           widget.recordId!,
         );
-        if (details == null) throw StateError('Record not found.');
+        if (details == null) {
+          if (!mounted) return;
+          setState(() {
+            _notFound = true;
+            _loading = false;
+          });
+          return;
+        }
         record = details.record;
         questions = details.questions;
         answers = Map<String, Object?>.from(record.answers);
@@ -422,6 +436,12 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
   Widget build(BuildContext context) {
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (_notFound) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Not found')),
+      );
     }
     if (_loadError != null) {
       return Scaffold(

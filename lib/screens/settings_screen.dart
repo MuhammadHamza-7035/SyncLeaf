@@ -192,13 +192,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          auth.email ?? 'No email address',
+                          auth.name == null || auth.name!.isEmpty
+                              ? 'Field collector'
+                              : auth.name!,
                           style: Theme.of(context).textTheme.titleSmall
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          'Signed in · Field collector',
+                          auth.email ?? 'No email address',
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(color: AppColors.muted),
                         ),

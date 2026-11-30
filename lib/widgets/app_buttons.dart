@@ -8,28 +8,41 @@ class AppPrimaryButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
+    this.busy = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton(
-        onPressed: onPressed,
-        child: icon == null
-            ? Text(label)
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(label),
-                  const SizedBox(width: 9),
-                  Icon(icon, size: 18),
-                ],
+        onPressed: busy ? null : onPressed,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (busy) ...[
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.surface,
+                ),
               ),
+              const SizedBox(width: 9),
+            ],
+            Text(label),
+            if (!busy && icon != null) ...[
+              const SizedBox(width: 9),
+              Icon(icon, size: 18),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -136,10 +136,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        error ?? 'Record not found.',
-                        textAlign: TextAlign.center,
-                      ),
+                      Text(error ?? 'Not found', textAlign: TextAlign.center),
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: _load,

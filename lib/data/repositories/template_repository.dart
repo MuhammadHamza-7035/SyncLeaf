@@ -7,6 +7,15 @@ import '../../models/form_record.dart';
 import '../../models/form_template.dart';
 import '../local/app_database.dart';
 
+class TemplateNameException implements Exception {
+  const TemplateNameException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class TemplateSyncItem {
   const TemplateSyncItem({
     required this.id,
@@ -233,6 +242,7 @@ class TemplateRepository {
     required String name,
     required List<FormQuestion> questions,
   }) async {
+    final templateName = await _validateName(name);
     final ownerUid = _requireOwner();
     final db = await _database.database;
     final now = DateTime.now().toUtc().toIso8601String();
@@ -240,7 +250,7 @@ class TemplateRepository {
       await txn.insert('templates', {
         'id': id,
         'owner_uid': ownerUid,
-        'name': name,
+        'name': templateName,
         'current_version': 1,
         'updated_at': now,
         'sync_status': 'pending',
@@ -299,11 +309,12 @@ class TemplateRepository {
     required String name,
     required List<FormQuestion> questions,
   }) async {
+    final templateName = await _validateName(name, excludeId: id);
     final ownerUid = _requireOwner();
     final db = await _database.database;
     final existing = await getTemplate(id);
     if (existing == null) {
-      return createTemplate(id: id, name: name, questions: questions);
+      return createTemplate(id: id, name: templateName, questions: questions);
     }
 
     final oldQuestions = existing.questions;
@@ -318,7 +329,7 @@ class TemplateRepository {
       await txn.update(
         'templates',
         {
-          'name': name,
+          'name': templateName,
           'current_version': nextVersion,
           'updated_at': now,
           'sync_status': 'pending',
@@ -335,6 +346,98 @@ class TemplateRepository {
     });
 
     return (await getTemplate(id))!;
+  }
+
+  Future<FormTemplate?> renameTemplate({
+    required String id,
+    required String name,
+  }) async {
+    final templateName = await _validateName(name, excludeId: id);
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final changed = await db.update(
+      'templates',
+      {
+        'name': templateName,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'sync_status': SyncStatus.pending.name,
+      },
+      where: 'id = ? AND owner_uid = ? AND deleted = 0',
+      whereArgs: [id, ownerUid],
+    );
+    if (changed == 0) return null;
+    return getTemplate(id);
+  }
+
+  Future<bool> deleteTemplate(String id) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    var deleted = false;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'templates',
+        columns: const ['id'],
+        where: 'id = ? AND owner_uid = ? AND deleted = 0',
+        whereArgs: [id, ownerUid],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      deleted = true;
+
+      await txn.update(
+        'templates',
+        {
+          'deleted': 1,
+          'sync_status': SyncStatus.pending.name,
+          'updated_at': now,
+        },
+        where: 'id = ? AND owner_uid = ?',
+        whereArgs: [id, ownerUid],
+      );
+      await txn.update(
+        'records',
+        {
+          'deleted': 1,
+          'sync_status': SyncStatus.pending.name,
+          'updated_at': now,
+        },
+        where: 'template_id = ? AND owner_uid = ? AND deleted = 0',
+        whereArgs: [id, ownerUid],
+      );
+      await txn.delete(
+        'record_drafts',
+        where: 'template_id = ? AND owner_uid = ?',
+        whereArgs: [id, ownerUid],
+      );
+    });
+    return deleted;
+  }
+
+  Future<String> _validateName(String name, {String? excludeId}) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw const TemplateNameException('Enter a template name.');
+    }
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final rows = await db.query(
+      'templates',
+      columns: const ['id', 'name'],
+      where: 'owner_uid = ? AND deleted = 0',
+      whereArgs: [ownerUid],
+    );
+    final normalized = trimmed.toLowerCase();
+    for (final row in rows) {
+      if (row['id'] == excludeId) continue;
+      final existing = (row['name'] as String).trim().toLowerCase();
+      if (existing == normalized) {
+        throw const TemplateNameException(
+          'A template with this name already exists.',
+        );
+      }
+    }
+    return trimmed;
   }
 
   bool _sameQuestions(List<FormQuestion> first, List<FormQuestion> second) {

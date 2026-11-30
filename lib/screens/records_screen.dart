@@ -23,6 +23,7 @@ class RecordsScreen extends StatefulWidget {
 class _RecordsScreenState extends State<RecordsScreen> {
   String _query = '';
   FormTemplate? _template;
+  bool _templateLoaded = false;
 
   @override
   void initState() {
@@ -36,7 +37,10 @@ class _RecordsScreenState extends State<RecordsScreen> {
       widget.templateId,
     );
     if (!mounted) return;
-    setState(() => _template = template);
+    setState(() {
+      _template = template;
+      _templateLoaded = true;
+    });
   }
 
   @override
@@ -45,6 +49,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
     if (oldWidget.templateId != widget.templateId) {
       _query = '';
       _template = null;
+      _templateLoaded = false;
       _loadTemplate();
       context.read<RecordProvider>().loadRecords(widget.templateId);
     }
@@ -104,6 +109,12 @@ class _RecordsScreenState extends State<RecordsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_templateLoaded && _template == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Not found')),
+      );
+    }
     return Scaffold(
       appBar: AppBar(),
       body: SafeArea(

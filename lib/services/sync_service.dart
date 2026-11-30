@@ -54,18 +54,29 @@ class SyncService {
             .doc(uid)
             .collection('templates')
             .doc(template.id);
-        final versions = await _templates.getVersions(template.id);
 
         if (template.deleted) {
-          for (final version in versions) {
-            await templateReference
-                .collection('versions')
-                .doc('$version')
-                .delete()
-                .timeout(_writeTimeout);
+          final cloudRecords = await _firestoreInstance
+              .collection('users')
+              .doc(uid)
+              .collection('records')
+              .where('templateId', isEqualTo: template.id)
+              .get()
+              .timeout(_writeTimeout);
+          for (final document in cloudRecords.docs) {
+            await document.reference.delete().timeout(_writeTimeout);
+          }
+
+          final cloudVersions = await templateReference
+              .collection('versions')
+              .get()
+              .timeout(_writeTimeout);
+          for (final document in cloudVersions.docs) {
+            await document.reference.delete().timeout(_writeTimeout);
           }
           await templateReference.delete().timeout(_writeTimeout);
         } else {
+          final versions = await _templates.getVersions(template.id);
           await templateReference
               .set({
                 'id': template.id,

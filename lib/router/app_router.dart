@@ -7,6 +7,7 @@ import '../screens/new_record_screen.dart';
 import '../screens/preview_screen.dart';
 import '../screens/record_detail_screen.dart';
 import '../screens/records_screen.dart';
+import '../screens/register_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/sign_in_screen.dart';
 import '../screens/sync_status_screen.dart';
@@ -18,14 +19,20 @@ GoRouter createAppRouter(AuthProvider authProvider) => GoRouter(
   refreshListenable: authProvider,
   redirect: (context, state) {
     if (authProvider.isInitializing) return null;
-    final isSignIn = state.matchedLocation == '/sign-in';
-    if (!authProvider.signedIn) return isSignIn ? null : '/sign-in';
-    return isSignIn ? '/templates' : null;
+    final isAuthRoute =
+        state.matchedLocation == '/sign-in' ||
+        state.matchedLocation == '/register';
+    if (!authProvider.signedIn) return isAuthRoute ? null : '/sign-in';
+    return isAuthRoute ? '/templates' : null;
   },
   routes: [
     GoRoute(
       path: '/sign-in',
       builder: (context, state) => const SignInScreen(),
+    ),
+    GoRoute(
+      path: '/register',
+      builder: (context, state) => const RegisterScreen(),
     ),
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) => MainShell(

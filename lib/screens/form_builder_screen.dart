@@ -48,7 +48,7 @@ class _FormBuilderScreenState extends State<FormBuilderScreen> {
     setState(() {
       _template = template;
       _loading = false;
-      _loadError = template == null ? 'Could not load template.' : null;
+      _loadError = template == null ? 'Not found' : null;
       if (template != null) {
         _nameController.text = template.name;
         _questions
@@ -160,7 +160,7 @@ class _FormBuilderScreenState extends State<FormBuilderScreen> {
       SnackBar(
         content: Text(
           saved == null
-              ? 'Could not save template.'
+              ? provider.error ?? 'Could not save template.'
               : widget.templateId == null
               ? 'Template created: $name'
               : 'Template saved: $name',

@@ -38,7 +38,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     setState(() {
       _template = template;
       _loading = false;
-      _error = template == null ? 'Could not load template.' : null;
+      _error = template == null ? 'Not found' : null;
     });
   }
 

@@ -38,6 +38,67 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
     context.push('/templates/${template.id}/edit');
   }
 
+  Future<void> _rename(FormTemplate template) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _RenameTemplateDialog(initialName: template.name),
+    );
+    if (name == null || !mounted) return;
+
+    final provider = context.read<TemplateProvider>();
+    final renamed = await provider.renameTemplate(id: template.id, name: name);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          renamed == null
+              ? provider.error ?? 'Could not rename template.'
+              : 'Template renamed: ${renamed.name}',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _delete(FormTemplate template) async {
+    final recordCount = template.recordCount ?? 0;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete template?'),
+        content: Text(
+          'Delete "${template.name}"? '
+          '$recordCount record${recordCount == 1 ? '' : 's'} will also be '
+          'deleted. Export first if you need a copy.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final provider = context.read<TemplateProvider>();
+    final deleted = await provider.deleteTemplate(template.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          deleted
+              ? '${template.name} deleted'
+              : provider.error ?? 'Could not delete template.',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -174,6 +235,31 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                   _TemplateVersionTag(
                                     version: template.version,
                                   ),
+                                  PopupMenuButton<String>(
+                                    tooltip: 'Template options',
+                                    icon: const Icon(
+                                      Icons.more_vert,
+                                      color: AppColors.muted,
+                                    ),
+                                    onSelected: (value) {
+                                      switch (value) {
+                                        case 'rename':
+                                          _rename(template);
+                                        case 'delete':
+                                          _delete(template);
+                                      }
+                                    },
+                                    itemBuilder: (context) => const [
+                                      PopupMenuItem(
+                                        value: 'rename',
+                                        child: Text('Rename'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text('Delete'),
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 8),
@@ -257,6 +343,50 @@ class _TemplateVersionTag extends StatelessWidget {
         style: Theme.of(context).textTheme.labelSmall
             ?.copyWith(color: AppColors.tealDark, fontWeight: FontWeight.w600),
       ),
+    );
+  }
+}
+
+class _RenameTemplateDialog extends StatefulWidget {
+  const _RenameTemplateDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameTemplateDialog> createState() => _RenameTemplateDialogState();
+}
+
+class _RenameTemplateDialogState extends State<_RenameTemplateDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(context, _controller.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename template'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Template name'),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        TextButton(onPressed: _submit, child: const Text('Save')),
+      ],
     );
   }
 }

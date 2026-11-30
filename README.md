@@ -10,7 +10,7 @@ An offline-first form builder and field data collection app, built with Flutter 
 - **Record management:** search, view, edit and delete records.
 - **Summary and export:** totals, checkbox percentages and number statistics, exported to Excel (`.xlsx`).
 - **Cloud sync:** uploads to Cloud Firestore with pending, synced and failed statuses, automatic retry and a manual **Retry now** button.
-- **Security:** email/password sign-in, encrypted local database and optional app lock (biometrics or device PIN).
+- **Security:** email/password sign-in and account registration, encrypted local database and optional app lock (biometrics or device PIN).
 
 ## Tech stack
 
@@ -55,7 +55,7 @@ flutterfire configure
 Then, in the Firebase console:
 
 1. Enable **Email/Password** under Authentication.
-2. Add a user under **Authentication > Users**. The app has no sign-up screen.
+2. Optionally add a user under **Authentication > Users**, or create one in the app from the **Create account** link on the sign-in screen.
 3. Create a **Firestore Database**.
 
 Publish the security rules, which limit each user to their own data:
@@ -70,7 +70,7 @@ firebase deploy --project <your-project-id> --only firestore:rules
 flutter run
 ```
 
-The first sign-in needs an internet connection. After that, the app works offline.
+Creating an account and the first sign-in need an internet connection. After that, the app works offline.
 
 ## Testing and building
 

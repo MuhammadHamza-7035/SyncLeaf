@@ -60,6 +60,7 @@ class RecordProvider extends ChangeNotifier {
   }
 
   Future<void> loadRecords(String templateId) async {
+    final ownerUid = _ownerUid;
     _loadingTemplates.add(templateId);
     _listErrors.remove(templateId);
     notifyListeners();
@@ -69,9 +70,11 @@ class RecordProvider extends ChangeNotifier {
       for (final record in records) {
         titles[record.id] = await _repository.getTitle(record);
       }
+      if (ownerUid != _ownerUid) return;
       _recordsByTemplate[templateId] = records;
       _titlesByTemplate[templateId] = titles;
     } catch (error) {
+      if (ownerUid != _ownerUid) return;
       _listErrors[templateId] = 'Could not load records. $error';
     } finally {
       _loadingTemplates.remove(templateId);
@@ -80,19 +83,22 @@ class RecordProvider extends ChangeNotifier {
   }
 
   Future<RecordDetails?> loadDetail(String templateId, String recordId) async {
+    final ownerUid = _ownerUid;
     _loadingRecords.add(recordId);
     _detailErrors.remove(recordId);
     notifyListeners();
     try {
       final details = await _repository.getRecordDetails(templateId, recordId);
+      if (ownerUid != _ownerUid) return null;
       if (details == null) {
         _details.remove(recordId);
-        _detailErrors[recordId] = 'Record not found.';
+        _detailErrors[recordId] = 'Not found';
       } else {
         _details[recordId] = details;
       }
       return details;
     } catch (error) {
+      if (ownerUid != _ownerUid) return null;
       _detailErrors[recordId] = 'Could not load record. $error';
       return null;
     } finally {
@@ -102,9 +108,13 @@ class RecordProvider extends ChangeNotifier {
   }
 
   Future<Map<String, Object?>?> restoreDraft(String templateId) async {
+    final ownerUid = _ownerUid;
     try {
-      return await _repository.getDraft(templateId);
+      final draft = await _repository.getDraft(templateId);
+      if (ownerUid != _ownerUid) return null;
+      return draft;
     } catch (error) {
+      if (ownerUid != _ownerUid) return null;
       _error = 'Could not restore draft. $error';
       notifyListeners();
       return null;

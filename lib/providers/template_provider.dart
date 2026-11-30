@@ -19,6 +19,7 @@ class TemplateProvider extends ChangeNotifier {
   Future<void> Function()? _onLocalDataChanged;
   bool _loading = false;
   String? _error;
+  int _generation = 0;
 
   List<FormTemplate> get templates => List.unmodifiable(_templates);
   bool get loading => _loading;
@@ -28,6 +29,7 @@ class TemplateProvider extends ChangeNotifier {
   void setActiveOwner(String? ownerUid) {
     if (_ownerUid == ownerUid) return;
     _ownerUid = ownerUid;
+    _generation++;
     _templates = [];
     _error = null;
     if (ownerUid == null) {
@@ -43,7 +45,9 @@ class TemplateProvider extends ChangeNotifier {
   }
 
   Future<void> load() async {
-    if (_ownerUid == null) {
+    final ownerUid = _ownerUid;
+    final generation = ++_generation;
+    if (ownerUid == null) {
       _templates = [];
       _loading = false;
       notifyListeners();
@@ -53,14 +57,22 @@ class TemplateProvider extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      _templates = await _repository.getTemplates();
+      final templates = await _repository.getTemplates();
+      if (!_isCurrent(ownerUid, generation)) return;
+      _templates = templates;
     } catch (error) {
+      if (!_isCurrent(ownerUid, generation)) return;
       _error = 'Could not load templates. $error';
     } finally {
-      _loading = false;
-      notifyListeners();
+      if (_isCurrent(ownerUid, generation)) {
+        _loading = false;
+        notifyListeners();
+      }
     }
   }
+
+  bool _isCurrent(String ownerUid, int generation) =>
+      ownerUid == _ownerUid && generation == _generation;
 
   Future<FormTemplate?> getTemplate(String id) async {
     try {
@@ -76,6 +88,7 @@ class TemplateProvider extends ChangeNotifier {
     required String name,
     required List<FormQuestion> questions,
   }) async {
+    _error = null;
     try {
       final template = await _repository.createTemplate(
         id: _uuid.v4(),
@@ -85,6 +98,10 @@ class TemplateProvider extends ChangeNotifier {
       await _onLocalDataChanged?.call();
       await load();
       return template;
+    } on TemplateNameException catch (error) {
+      _error = error.message;
+      notifyListeners();
+      return null;
     } catch (error) {
       _error = 'Could not create template. $error';
       notifyListeners();
@@ -97,6 +114,7 @@ class TemplateProvider extends ChangeNotifier {
     required String name,
     required List<FormQuestion> questions,
   }) async {
+    _error = null;
     try {
       final template = await _repository.saveTemplate(
         id: id,
@@ -106,6 +124,10 @@ class TemplateProvider extends ChangeNotifier {
       await _onLocalDataChanged?.call();
       await load();
       return template;
+    } on TemplateNameException catch (error) {
+      _error = error.message;
+      notifyListeners();
+      return null;
     } catch (error) {
       _error = 'Could not save template. $error';
       notifyListeners();
@@ -113,7 +135,53 @@ class TemplateProvider extends ChangeNotifier {
     }
   }
 
+  Future<FormTemplate?> renameTemplate({
+    required String id,
+    required String name,
+  }) async {
+    _error = null;
+    try {
+      final template = await _repository.renameTemplate(id: id, name: name);
+      if (template == null) {
+        _error = 'Not found';
+        notifyListeners();
+        return null;
+      }
+      await _onLocalDataChanged?.call();
+      await load();
+      return template;
+    } on TemplateNameException catch (error) {
+      _error = error.message;
+      notifyListeners();
+      return null;
+    } catch (error) {
+      _error = 'Could not rename template. $error';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> deleteTemplate(String id) async {
+    _error = null;
+    try {
+      final deleted = await _repository.deleteTemplate(id);
+      if (!deleted) {
+        _error = 'Not found';
+        notifyListeners();
+        return false;
+      }
+      await _onLocalDataChanged?.call();
+      await load();
+      return true;
+    } catch (error) {
+      _error = 'Could not delete template. $error';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<FormTemplate?> duplicateTemplate(FormTemplate source) async {
+    _error = null;
     try {
       final duplicate = await _repository.duplicateTemplate(source);
       await _onLocalDataChanged?.call();

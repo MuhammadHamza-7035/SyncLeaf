@@ -21,6 +21,7 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
   final ExportService _exportService = ExportService();
   ExportData? _data;
   bool _loading = true;
+  bool _notFound = false;
   bool _exporting = false;
   String? _error;
   String? _message;
@@ -34,6 +35,7 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
   Future<void> _load() async {
     setState(() {
       _loading = true;
+      _notFound = false;
       _error = null;
     });
     try {
@@ -46,7 +48,9 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not load export summary. $error';
+        _notFound =
+            error is StateError && error.message == 'Template not found.';
+        _error = _notFound ? null : 'Could not load export summary. $error';
         _loading = false;
       });
     }
@@ -82,6 +86,12 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
       return Scaffold(
         appBar: AppBar(),
         body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_notFound) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Not found')),
       );
     }
     if (_error != null && _data == null) {
