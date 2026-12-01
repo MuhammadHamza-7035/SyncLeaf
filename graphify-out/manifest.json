@@ -117,9 +117,9 @@
     "semantic_hash": "f1fd7b51af0bd870633b2bb0b9d43f66"
   },
   "lib/main.dart": {
-    "mtime": 1795955676.8877027,
-    "seen": 1795969195.5570977,
-    "ast_hash": "f15ddab7f0263a783a94cc0aa75f540c",
+    "mtime": 1796099236.2958539,
+    "seen": 1796099698.5306075,
+    "ast_hash": "c69fc8fef9087a45b3c37ea842c71fbc",
     "semantic_hash": ""
   },
   "lib/models/form_question.dart": {
@@ -877,6 +877,30 @@
     "mtime": 1796034519.4582145,
     "seen": 1796034696.782837,
     "ast_hash": "63c79baa051ed7b45943dc1692aa7b4d",
+    "semantic_hash": ""
+  },
+  "lib/bootstrap.dart": {
+    "mtime": 1796099236.2868538,
+    "seen": 1796099698.5305474,
+    "ast_hash": "719d75540a19746719d00443ccf16600",
+    "semantic_hash": ""
+  },
+  "lib/screens/splash_screen.dart": {
+    "mtime": 1796099226.8746917,
+    "seen": 1796099698.530783,
+    "ast_hash": "923133ca4f9f7bec428b761ff09ba280",
+    "semantic_hash": ""
+  },
+  "lib/widgets/leaf_icon.dart": {
+    "mtime": 1796099226.8746917,
+    "seen": 1796099698.530936,
+    "ast_hash": "1c30ca97dbcc63d2300ecf96239b8d60",
+    "semantic_hash": ""
+  },
+  "test/splash_screen_test.dart": {
+    "mtime": 1796099258.360235,
+    "seen": 1796099698.5311196,
+    "ast_hash": "f37d4fc0aa8e2bfbdd0b31fa203af501",
     "semantic_hash": ""
   }
 }
