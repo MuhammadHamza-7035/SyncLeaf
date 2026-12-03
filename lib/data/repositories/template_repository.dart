@@ -5,6 +5,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../../models/form_question.dart';
 import '../../models/form_record.dart';
 import '../../models/form_template.dart';
+import '../../services/restore_service.dart';
 import '../local/app_database.dart';
 
 class TemplateNameException implements Exception {
@@ -34,11 +35,125 @@ class TemplateSyncItem {
   final SyncStatus status;
 }
 
+class CloudTemplateRestoreResult {
+  const CloudTemplateRestoreResult({
+    required this.restored,
+    required this.skipped,
+    this.restoredIds = const {},
+  });
+
+  final int restored;
+  final int skipped;
+  final Set<String> restoredIds;
+}
+
 class TemplateRepository {
   TemplateRepository({AppDatabase? database})
     : _database = database ?? AppDatabase.instance;
 
   final AppDatabase _database;
+
+  /// Upserts cloud templates as synced, one transaction per template.
+  ///
+  /// Local-only rows and pending or failed rows always win, and nothing local
+  /// is ever deleted. Any template whose local row is pending or failed is
+  /// skipped and counted. Template names bypass [_validateName] because cloud
+  /// data is already the user's own.
+  Future<CloudTemplateRestoreResult> restoreFromCloud(
+    String uid,
+    List<CloudTemplate> templates,
+  ) async {
+    final db = await _database.database;
+    var restored = 0;
+    var skipped = 0;
+    final restoredIds = <String>{};
+
+    for (final template in templates) {
+      // Limitation: cloud tombstones are not applied. Deleted documents are
+      // simply not restored, so local rows are never removed.
+      if (template.deleted || template.versions.isEmpty) {
+        skipped++;
+        continue;
+      }
+
+      var didRestore = false;
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'templates',
+          columns: const ['owner_uid', 'sync_status'],
+          where: 'id = ?',
+          whereArgs: [template.id],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final row = existing.first;
+          if (row['owner_uid'] != uid) return;
+          final status = row['sync_status'];
+          if (status == SyncStatus.pending.name ||
+              status == SyncStatus.failed.name) {
+            return;
+          }
+        }
+
+        final version = template.effectiveVersion;
+        if (existing.isEmpty) {
+          await txn.insert('templates', {
+            'id': template.id,
+            'owner_uid': uid,
+            'name': template.name,
+            'current_version': version,
+            'updated_at': normaliseCloudTimestamp(template.updatedAt),
+            'sync_status': SyncStatus.synced.name,
+            'deleted': 0,
+          });
+        } else {
+          await txn.update(
+            'templates',
+            {
+              'owner_uid': uid,
+              'name': template.name,
+              'current_version': version,
+              'updated_at': normaliseCloudTimestamp(template.updatedAt),
+              'sync_status': SyncStatus.synced.name,
+              'deleted': 0,
+            },
+            where: 'id = ? AND owner_uid = ?',
+            whereArgs: [template.id, uid],
+          );
+        }
+
+        await txn.delete(
+          'template_versions',
+          where: 'template_id = ? AND owner_uid = ?',
+          whereArgs: [template.id, uid],
+        );
+        for (final version in template.versions) {
+          await txn.insert('template_versions', {
+            'template_id': template.id,
+            'owner_uid': uid,
+            'version': version.version,
+            'questions_json': jsonEncode(
+              version.questions.map(_questionToMap).toList(),
+            ),
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        didRestore = true;
+      });
+
+      if (didRestore) {
+        restored++;
+        restoredIds.add(template.id);
+      } else {
+        skipped++;
+      }
+    }
+
+    return CloudTemplateRestoreResult(
+      restored: restored,
+      skipped: skipped,
+      restoredIds: restoredIds,
+    );
+  }
 
   Future<List<FormTemplate>> getTemplates() async {
     final ownerUid = _database.ownerUid;
@@ -161,14 +276,25 @@ class TemplateRepository {
     return changed > 0;
   }
 
-  Future<void> markAllPending() async {
+  Future<void> markAllPending({Set<String> excludeIds = const {}}) async {
     final ownerUid = _requireOwner();
     final db = await _database.database;
+    if (excludeIds.isEmpty) {
+      await db.update(
+        'templates',
+        {'sync_status': SyncStatus.pending.name},
+        where: 'owner_uid = ?',
+        whereArgs: [ownerUid],
+      );
+      return;
+    }
+    final excluded = excludeIds.toList(growable: false);
+    final placeholders = List.filled(excluded.length, '?').join(', ');
     await db.update(
       'templates',
       {'sync_status': SyncStatus.pending.name},
-      where: 'owner_uid = ?',
-      whereArgs: [ownerUid],
+      where: 'owner_uid = ? AND id NOT IN ($placeholders)',
+      whereArgs: [ownerUid, ...excluded],
     );
   }
 
@@ -265,6 +391,63 @@ class TemplateRepository {
     });
 
     return (await getTemplate(id))!;
+  }
+
+  Future<FormTemplate> importTemplate({
+    required String id,
+    required String name,
+    required List<FormQuestion> questions,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw const TemplateNameException('Enter a template name.');
+    }
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final templateName = await _uniqueImportName(trimmed);
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.insert('templates', {
+        'id': id,
+        'owner_uid': ownerUid,
+        'name': templateName,
+        'current_version': 1,
+        'updated_at': now,
+        'sync_status': 'pending',
+        'deleted': 0,
+      });
+      await txn.insert('template_versions', {
+        'template_id': id,
+        'owner_uid': ownerUid,
+        'version': 1,
+        'questions_json': jsonEncode(questions.map(_questionToMap).toList()),
+      });
+    });
+
+    return (await getTemplate(id))!;
+  }
+
+  Future<String> _uniqueImportName(String base) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    final rows = await db.query(
+      'templates',
+      columns: const ['name'],
+      where: 'owner_uid = ? AND deleted = 0',
+      whereArgs: [ownerUid],
+    );
+    final existing = rows
+        .map((row) => (row['name'] as String).trim().toLowerCase())
+        .toSet();
+    final normalized = base.toLowerCase();
+    if (!existing.contains(normalized)) return base;
+    var candidate = '$base (imported)';
+    var number = 2;
+    while (existing.contains(candidate.toLowerCase())) {
+      candidate = '$base (imported $number)';
+      number++;
+    }
+    return candidate;
   }
 
   Future<FormTemplate> duplicateTemplate(FormTemplate source) async {

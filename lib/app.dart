@@ -63,6 +63,7 @@ class _SyncLeafAppState extends State<SyncLeafApp> {
               final provider = templates ?? TemplateProvider();
               provider.setActiveOwner(auth.user?.uid);
               provider.setLocalDataChangedCallback(sync.localDataChanged);
+              provider.applyRestoreGeneration(sync.restoreGeneration);
               return provider;
             },
           ),
@@ -76,6 +77,7 @@ class _SyncLeafAppState extends State<SyncLeafApp> {
               final provider = records ?? RecordProvider();
               provider.setActiveOwner(auth.user?.uid);
               provider.setLocalDataChangedCallback(sync.localDataChanged);
+              provider.applyRestoreGeneration(sync.restoreGeneration);
               return provider;
             },
           ),

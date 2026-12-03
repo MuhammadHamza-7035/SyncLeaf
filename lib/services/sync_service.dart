@@ -34,9 +34,12 @@ class SyncService {
   final TemplateRepository _templates;
   static const _writeTimeout = Duration(seconds: 15);
 
-  Future<void> queueAllLocalData() async {
-    await _templates.markAllPending();
-    await _records.markAllPending();
+  Future<void> queueAllLocalData({
+    Set<String> excludeTemplateIds = const {},
+    Set<String> excludeRecordIds = const {},
+  }) async {
+    await _templates.markAllPending(excludeIds: excludeTemplateIds);
+    await _records.markAllPending(excludeIds: excludeRecordIds);
   }
 
   Future<SyncReport> uploadPending(String uid) async {

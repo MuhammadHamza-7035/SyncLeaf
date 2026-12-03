@@ -151,6 +151,20 @@ class ExportService {
         ]);
       }
     }
+    for (final question in data.summary.singleChoiceQuestions) {
+      for (final option in question.options) {
+        summarySheet.appendRow([
+          TextCellValue('Single choice'),
+          TextCellValue(question.label),
+          TextCellValue(option.option),
+          IntCellValue(option.count),
+          IntCellValue(option.percent),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(''),
+        ]);
+      }
+    }
     for (final question in data.summary.numberQuestions) {
       summarySheet.appendRow([
         TextCellValue('Number'),

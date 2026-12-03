@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/template_provider.dart';
 import '../models/form_question.dart';
 import '../models/form_template.dart';
+import '../services/question_validator.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_card.dart';
@@ -142,6 +143,13 @@ class _FormBuilderScreenState extends State<FormBuilderScreen> {
           ),
         )
         .toList();
+
+    final optionError = QuestionValidator.singleChoiceQuestions(questions);
+    if (optionError != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(optionError)));
+      return;
+    }
 
     final provider = context.read<TemplateProvider>();
     FormTemplate? saved;
@@ -338,6 +346,11 @@ class _QuestionEditor extends StatelessWidget {
             onChanged: (type) {
               if (type == null) return;
               question.type = type;
+              if (type == QuestionType.singleChoice) {
+                question.ensureOptionCount(
+                  QuestionValidator.minimumSingleChoiceOptions,
+                );
+              }
               onChanged();
             },
           ),
@@ -357,7 +370,8 @@ class _QuestionEditor extends StatelessWidget {
               visualDensity: VisualDensity.compact,
             ),
           ),
-          if (question.type == QuestionType.checkboxes) ...[
+          if (question.type == QuestionType.checkboxes ||
+              question.type == QuestionType.singleChoice) ...[
             const SizedBox(height: 4),
             Text(
               'Options',
@@ -419,6 +433,7 @@ String _questionTypeLabel(QuestionType type) => switch (type) {
   QuestionType.number => 'Number',
   QuestionType.date => 'Date',
   QuestionType.checkboxes => 'Checkboxes',
+  QuestionType.singleChoice => 'Single choice',
 };
 
 class _QuestionDraft {
@@ -448,6 +463,12 @@ class _QuestionDraft {
   final List<TextEditingController> options;
 
   void addOption() => options.add(TextEditingController());
+
+  void ensureOptionCount(int count) {
+    while (options.length < count) {
+      addOption();
+    }
+  }
 
   void removeOption(int index) => options.removeAt(index).dispose();
 

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../models/form_template.dart';
 import '../providers/template_provider.dart';
+import '../services/template_transfer_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/brand_logo.dart';
 
@@ -15,6 +18,109 @@ class TemplatesScreen extends StatefulWidget {
 }
 
 class _TemplatesScreenState extends State<TemplatesScreen> {
+  final TemplateTransferService _transfer = TemplateTransferService();
+  bool _sharing = false;
+  bool _importing = false;
+  bool _importDialogOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_resumePendingImport());
+    });
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _resumePendingImport() async {
+    final pending = PendingTemplateImport.pending;
+    if (pending == null) return;
+    await _confirmImport(pending);
+  }
+
+  Future<void> _shareTemplate(FormTemplate template) async {
+    if (_sharing) return;
+    setState(() => _sharing = true);
+    try {
+      await _transfer.shareTemplate(template);
+    } on TemplateFileException catch (error) {
+      _showMessage(error.message);
+    } catch (error) {
+      _showMessage('Could not share template. $error');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  Future<void> _importTemplate() async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      final picked = await _transfer.pickImport();
+      if (picked == null) return;
+      PendingTemplateImport.hold(picked);
+      if (!mounted) return;
+      await _confirmImport(picked);
+    } on TemplateFileException catch (error) {
+      PendingTemplateImport.clear();
+      _showMessage(error.message);
+    } catch (_) {
+      PendingTemplateImport.clear();
+      _showMessage('Could not read that file. Try another template file.');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _confirmImport(TemplateFile file) async {
+    if (_importDialogOpen) return;
+    _importDialogOpen = true;
+    final questionCount = file.questionCount;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Import template?'),
+        content: Text(
+          '"${file.name}" with $questionCount '
+          'question${questionCount == 1 ? '' : 's'}.\n\n'
+          'Records are not included in template files.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Import'),
+          ),
+        ],
+      ),
+    );
+    _importDialogOpen = false;
+    if (!mounted) return;
+    PendingTemplateImport.clear();
+    if (confirmed != true) return;
+
+    final provider = context.read<TemplateProvider>();
+    final imported = await provider.importTemplate(
+      name: file.name,
+      questions: file.questions,
+    );
+    if (!mounted) return;
+    _showMessage(
+      imported == null
+          ? provider.error ?? 'Could not import template.'
+          : 'Template imported: ${imported.name}',
+    );
+  }
+
   Future<void> _duplicate(FormTemplate template) async {
     final provider = context.read<TemplateProvider>();
     final duplicate = await provider.duplicateTemplate(template);
@@ -146,6 +252,15 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                         onPressed: () => context.push('/templates/new'),
                         child: const Text('New template'),
                       ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _importing ? null : _importTemplate,
+                        icon: const Icon(Icons.file_download_outlined, size: 18),
+                        label: const Text('Import template'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -200,6 +315,15 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: _importing ? null : _importTemplate,
+                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                  label: const Text('Import template'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
                 ),
                 const SizedBox(height: 14),
                 ...templates.map(
@@ -308,6 +432,17 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: _sharing
+                                    ? null
+                                    : () => _shareTemplate(template),
+                                icon: const Icon(Icons.share_outlined, size: 18),
+                                label: const Text('Share'),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(48),
+                                ),
                               ),
                             ],
                           ),

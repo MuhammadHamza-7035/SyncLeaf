@@ -70,12 +70,16 @@ settings_screen.dart: SettingsScreen()
 Use push for drill-down screens so Back works.
 
 ## Models
-enum QuestionType { shortText, longText, number, date, checkboxes }
+enum QuestionType {
+  shortText, longText, number, date, checkboxes, singleChoice,
+}
 enum SyncStatus { pending, synced, failed }
 FormQuestion: id, label, type, required, options, min, max
 FormTemplate: id, name, version, questions
 FormRecord: id, templateId, templateVersion, answers (Map<String, Object?>
   keyed by question id), createdAt, syncStatus
+Single choice: answers are stored as a String holding one of the question
+  options. A single choice question needs at least 2 non-empty, unique options.
 
 ## Mock data (Phase A)
 Templates (name, version, shown question count, shown record count):

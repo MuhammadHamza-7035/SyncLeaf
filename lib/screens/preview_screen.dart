@@ -203,6 +203,36 @@ class _PreviewQuestion extends StatelessWidget {
       );
     }
 
+    if (question.type == QuestionType.singleChoice) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          label,
+          const SizedBox(height: 4),
+          RadioGroup<String>(
+            groupValue: null,
+            onChanged: (_) {},
+            child: Column(
+              children: [
+                for (final option in question.options)
+                  RadioListTile<String>(
+                    value: option,
+                    title: Text(
+                      option,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    enabled: false,
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     final input = switch (question.type) {
       QuestionType.shortText => TextField(
         enabled: false,
@@ -226,6 +256,7 @@ class _PreviewQuestion extends StatelessWidget {
         ),
       ),
       QuestionType.checkboxes => const SizedBox.shrink(),
+      QuestionType.singleChoice => const SizedBox.shrink(),
     };
 
     return Column(

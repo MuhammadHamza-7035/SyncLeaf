@@ -20,11 +20,18 @@ class TemplateProvider extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   int _generation = 0;
+  int _restoreGeneration = 0;
 
   List<FormTemplate> get templates => List.unmodifiable(_templates);
   bool get loading => _loading;
   String? get error => _error;
   bool get isEmpty => !_loading && _error == null && _templates.isEmpty;
+
+  void applyRestoreGeneration(int generation) {
+    if (_restoreGeneration == generation) return;
+    _restoreGeneration = generation;
+    if (_ownerUid != null) unawaited(load());
+  }
 
   void setActiveOwner(String? ownerUid) {
     if (_ownerUid == ownerUid) return;
@@ -104,6 +111,31 @@ class TemplateProvider extends ChangeNotifier {
       return null;
     } catch (error) {
       _error = 'Could not create template. $error';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<FormTemplate?> importTemplate({
+    required String name,
+    required List<FormQuestion> questions,
+  }) async {
+    _error = null;
+    try {
+      final template = await _repository.importTemplate(
+        id: _uuid.v4(),
+        name: name,
+        questions: questions,
+      );
+      await _onLocalDataChanged?.call();
+      await load();
+      return template;
+    } on TemplateNameException catch (error) {
+      _error = error.message;
+      notifyListeners();
+      return null;
+    } catch (error) {
+      _error = 'Could not import template. $error';
       notifyListeners();
       return null;
     }

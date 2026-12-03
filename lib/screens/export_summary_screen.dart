@@ -190,6 +190,37 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
               ),
               const SizedBox(height: 12),
             ],
+            for (final question in summary.singleChoiceQuestions) ...[
+              AppCard(
+                padding: const EdgeInsets.all(15),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      question.label,
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 11),
+                    for (
+                      var index = 0;
+                      index < question.options.length;
+                      index++
+                    ) ...[
+                      if (index > 0) const SizedBox(height: 11),
+                      _SummaryBar(option: question.options[index]),
+                    ],
+                    if (question.options.isEmpty)
+                      Text(
+                        'No options in this question.',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: AppColors.muted),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             for (final question in summary.numberQuestions) ...[
               Text(
                 question.label.toUpperCase(),
@@ -227,12 +258,13 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
               const SizedBox(height: 12),
             ],
             if (summary.checkboxQuestions.isEmpty &&
+                summary.singleChoiceQuestions.isEmpty &&
                 summary.numberQuestions.isEmpty)
               AppCard(
                 child: Text(
                   summary.totalRecords == 0
                       ? 'No records or summary questions yet.'
-                      : 'No checkbox or number questions to summarize.',
+                      : 'No checkbox, single choice or number questions to summarize.',
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: AppColors.muted),
                 ),
@@ -298,7 +330,7 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
 class _SummaryBar extends StatelessWidget {
   const _SummaryBar({required this.option});
 
-  final CheckboxOptionSummary option;
+  final OptionSummary option;
 
   @override
   Widget build(BuildContext context) {

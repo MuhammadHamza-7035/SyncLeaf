@@ -133,6 +133,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _restoreFromCloud() async {
+    final sync = context.read<SyncProvider>();
+    if (!sync.isOnline || sync.syncing || sync.restoring) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Restore from cloud?'),
+        content: const Text(
+          'This downloads your cloud templates and records to this device. '
+          'Local unsynced changes are kept and will not be overwritten.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await sync.restoreNow();
+    if (!mounted) return;
+    final message = sync.message;
+    if (message == null) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -244,13 +278,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 border: Border.all(color: AppColors.line),
                 borderRadius: BorderRadius.circular(18),
               ),
-              child: _SwitchRow(
-                title: 'Retry automatically when online',
-                subtitle: 'Uploads queued records on reconnect',
-                value: sync.retryAutomatically,
-                onChanged: (value) => unawaited(
-                  context.read<SyncProvider>().setRetryAutomatically(value),
-                ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  _SwitchRow(
+                    title: 'Retry automatically when online',
+                    subtitle: 'Uploads queued records on reconnect',
+                    value: sync.retryAutomatically,
+                    onChanged: (value) => unawaited(
+                      context.read<SyncProvider>().setRetryAutomatically(value),
+                    ),
+                  ),
+                  const Divider(height: 1, color: AppColors.line),
+                  _RestoreRow(
+                    enabled: sync.isOnline && !sync.syncing && !sync.restoring,
+                    subtitle: sync.isOnline
+                        ? 'Download your cloud templates and records'
+                        : 'Connect to restore your cloud data',
+                    onTap: () => unawaited(_restoreFromCloud()),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 8),
@@ -355,9 +402,70 @@ class _SwitchRow extends StatelessWidget {
   }
 }
 
+class _RestoreRow extends StatelessWidget {
+  const _RestoreRow({
+    required this.enabled,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final bool enabled;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Icon(
+                Icons.cloud_download_outlined,
+                size: 22,
+                color: enabled ? AppColors.tealDark : AppColors.muted,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Restore from cloud',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: enabled ? AppColors.ink : AppColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: enabled ? AppColors.muted : AppColors.line,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AlwaysOnRow extends StatelessWidget {
   const _AlwaysOnRow({required this.title, required this.subtitle});
-
   final String title;
   final String subtitle;
 

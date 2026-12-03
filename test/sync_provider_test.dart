@@ -12,6 +12,7 @@ import 'package:syncleaf/data/repositories/template_repository.dart';
 import 'package:syncleaf/models/form_record.dart';
 import 'package:syncleaf/providers/record_provider.dart';
 import 'package:syncleaf/providers/sync_provider.dart';
+import 'package:syncleaf/services/restore_service.dart';
 import 'package:syncleaf/services/sync_service.dart';
 
 void main() {
@@ -21,6 +22,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'sync_retry_automatically': false,
       'sync_first_complete_sync-test-user': true,
+      'restore_complete_sync-test-user': true,
     });
     final preferences = await SharedPreferences.getInstance();
     final directory = await Directory.systemTemp.createTemp('syncleaf_sync_');
@@ -75,6 +77,7 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'sync_retry_automatically': true,
         'sync_first_complete_sync-edit-user': true,
+        'restore_complete_sync-edit-user': true,
       });
       final preferences = await SharedPreferences.getInstance();
       final directory = await Directory.systemTemp.createTemp(
@@ -139,6 +142,131 @@ void main() {
       }
     },
   );
+  test('a fresh uid never uploads before its restore completes', () async {
+    SharedPreferences.setMockInitialValues({'sync_retry_automatically': false});
+    final preferences = await SharedPreferences.getInstance();
+    final directory = await Directory.systemTemp.createTemp(
+      'syncleaf_restore_sync_',
+    );
+    final database = AppDatabase(
+      factory: databaseFactoryFfi,
+      path: p.join(directory.path, 'sync.db'),
+    );
+    const ownerUid = 'sync-fresh-user';
+    await database.activateUser(ownerUid);
+    final recordRepository = RecordRepository(database: database);
+    final templateRepository = TemplateRepository(database: database);
+    final fakeSyncService = _CountingSyncService(
+      recordRepository: recordRepository,
+      templateRepository: templateRepository,
+    );
+    final gatedRestoreService = _GatedRestoreService();
+    final syncProvider = SyncProvider(
+      service: fakeSyncService,
+      restoreService: gatedRestoreService,
+      recordRepository: recordRepository,
+      templateRepository: templateRepository,
+      preferences: preferences,
+      connectivityCheck: () async => [ConnectivityResult.wifi],
+      connectivityChanges: const Stream.empty(),
+    );
+
+    try {
+      final configureOwner = syncProvider.setActiveOwner(ownerUid);
+      await gatedRestoreService.restoreStarted.future;
+
+      await syncProvider.retryNow();
+      expect(fakeSyncService.uploadCalls, 0);
+      expect(preferences.getBool('restore_complete_$ownerUid'), isNull);
+
+      gatedRestoreService.release.complete();
+      await configureOwner;
+
+      expect(preferences.getBool('restore_complete_$ownerUid'), isTrue);
+      expect(syncProvider.restoreComplete, isTrue);
+      expect(syncProvider.restoreGeneration, 1);
+      expect(
+        syncProvider.lastRestoreReport?.summary,
+        'Restored 0 templates, 0 records',
+      );
+      expect(gatedRestoreService.calls, 1);
+    } finally {
+      syncProvider.dispose();
+      await database.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
+  test('the restore flag is set only after a successful restore', () async {
+    SharedPreferences.setMockInitialValues({'sync_retry_automatically': false});
+    final preferences = await SharedPreferences.getInstance();
+    final directory = await Directory.systemTemp.createTemp(
+      'syncleaf_restore_fail_',
+    );
+    final database = AppDatabase(
+      factory: databaseFactoryFfi,
+      path: p.join(directory.path, 'sync.db'),
+    );
+    const ownerUid = 'sync-restore-fail-user';
+    await database.activateUser(ownerUid);
+    final recordRepository = RecordRepository(database: database);
+    final templateRepository = TemplateRepository(database: database);
+    final fakeSyncService = _CountingSyncService(
+      recordRepository: recordRepository,
+      templateRepository: templateRepository,
+    );
+    final failingRestoreService = _FailingRestoreService();
+    final syncProvider = SyncProvider(
+      service: fakeSyncService,
+      restoreService: failingRestoreService,
+      recordRepository: recordRepository,
+      templateRepository: templateRepository,
+      preferences: preferences,
+      connectivityCheck: () async => [ConnectivityResult.wifi],
+      connectivityChanges: const Stream.empty(),
+    );
+
+    try {
+      await syncProvider.setActiveOwner(ownerUid);
+
+      expect(preferences.getBool('restore_complete_$ownerUid'), isNull);
+      expect(syncProvider.restoreComplete, isFalse);
+      expect(syncProvider.message, 'Connect to restore your cloud data');
+
+      await syncProvider.retryNow();
+      expect(fakeSyncService.uploadCalls, 0);
+      expect(preferences.getBool('restore_complete_$ownerUid'), isNull);
+      expect(failingRestoreService.calls, 2);
+    } finally {
+      syncProvider.dispose();
+      await database.close();
+      await directory.delete(recursive: true);
+    }
+  });
+}
+
+class _GatedRestoreService extends CloudRestoreService {
+  final Completer<void> restoreStarted = Completer<void>();
+  final Completer<void> release = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<RestoreReport> restore(String uid) async {
+    calls++;
+    if (!restoreStarted.isCompleted) restoreStarted.complete();
+    await release.future;
+    return const RestoreReport(templates: 0, records: 0);
+  }
+}
+
+class _FailingRestoreService extends CloudRestoreService {
+  int calls = 0;
+
+  @override
+  Future<RestoreReport> restore(String uid) async {
+    calls++;
+    throw StateError('Cloud is unreachable.');
+  }
 }
 
 class _CountingSyncService extends SyncService {

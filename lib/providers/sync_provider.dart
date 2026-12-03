@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/repositories/record_repository.dart';
 import '../data/repositories/template_repository.dart';
 import '../models/form_record.dart';
+import '../services/restore_service.dart';
 import '../services/sync_service.dart';
 
 class SyncQueueItem {
@@ -28,6 +29,7 @@ class SyncQueueItem {
 class SyncProvider extends ChangeNotifier {
   SyncProvider({
     SyncService? service,
+    CloudRestoreService? restoreService,
     Connectivity? connectivity,
     this._connectivityCheck,
     this._connectivityChanges,
@@ -35,14 +37,18 @@ class SyncProvider extends ChangeNotifier {
     TemplateRepository? templateRepository,
     this._preferences,
   }) : _service = service ?? SyncService(),
+       _providedRestoreService = restoreService,
        _connectivity = connectivity ?? Connectivity(),
        _records = recordRepository ?? RecordRepository(),
        _templates = templateRepository ?? TemplateRepository();
 
   static const _retryPreferenceKey = 'sync_retry_automatically';
   static const _firstSyncPrefix = 'sync_first_complete_';
+  static const _restorePrefix = 'restore_complete_';
+  static const _restoreMessage = 'Connect to restore your cloud data';
 
   final SyncService _service;
+  final CloudRestoreService? _providedRestoreService;
   final Connectivity _connectivity;
   final Future<List<ConnectivityResult>> Function()? _connectivityCheck;
   final Stream<List<ConnectivityResult>>? _connectivityChanges;
@@ -51,11 +57,22 @@ class SyncProvider extends ChangeNotifier {
   SharedPreferences? _preferences;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
+  late final CloudRestoreService _restoreService =
+      _providedRestoreService ??
+      CloudRestoreService(
+        recordRepository: _records,
+        templateRepository: _templates,
+      );
+
   String? _ownerUid;
   bool _isOnline = false;
   bool _retryAutomatically = true;
   bool _syncing = false;
   bool _syncAgain = false;
+  bool _restoreComplete = false;
+  bool _restoring = false;
+  int _restoreGeneration = 0;
+  RestoreReport? _lastRestoreReport;
   String? _message;
   String? _error;
   List<SyncQueueItem> _queue = [];
@@ -68,6 +85,10 @@ class SyncProvider extends ChangeNotifier {
   bool get isOnline => _isOnline;
   bool get retryAutomatically => _retryAutomatically;
   bool get syncing => _syncing;
+  bool get restoring => _restoring;
+  bool get restoreComplete => _restoreComplete;
+  int get restoreGeneration => _restoreGeneration;
+  RestoreReport? get lastRestoreReport => _lastRestoreReport;
   String? get message => _message;
   String? get error => _error;
   List<SyncQueueItem> get queue => List.unmodifiable(_queue);
@@ -90,6 +111,8 @@ class SyncProvider extends ChangeNotifier {
         SyncStatus.failed: 0,
       };
       _isOnline = false;
+      _restoreComplete = false;
+      _lastRestoreReport = null;
       _message = null;
       _error = null;
       notifyListeners();
@@ -101,10 +124,6 @@ class SyncProvider extends ChangeNotifier {
         return;
       }
 
-      final firstSyncComplete =
-          preferences.getBool('$_firstSyncPrefix$ownerUid') ?? false;
-      if (!firstSyncComplete) await _service.queueAllLocalData();
-      if (ownerUid != _ownerUid) return;
       _connectivitySubscription =
           (_connectivityChanges ?? _connectivity.onConnectivityChanged).listen(
             _onConnectivityChanged,
@@ -115,14 +134,96 @@ class SyncProvider extends ChangeNotifier {
           );
       await _refreshConnection();
       if (ownerUid != _ownerUid) return;
-      await refresh();
-      if (_isOnline && _retryAutomatically) {
-        unawaited(_requestSync(automatic: true));
+
+      // Never upload anything for this uid before a restore attempt completes.
+      _restoreComplete =
+          preferences.getBool('$_restorePrefix$ownerUid') ?? false;
+      if (!_restoreComplete) {
+        await _attemptRestore(ownerUid);
+        if (ownerUid != _ownerUid) return;
+      }
+
+      if (_restoreComplete) {
+        final firstSyncComplete =
+            preferences.getBool('$_firstSyncPrefix$ownerUid') ?? false;
+        if (!firstSyncComplete) {
+          // Restored rows stay synced; only pre-existing local data is queued.
+          await _service.queueAllLocalData(
+            excludeTemplateIds:
+                _lastRestoreReport?.restoredTemplateIds ?? const {},
+            excludeRecordIds: _lastRestoreReport?.restoredRecordIds ?? const {},
+          );
+        }
+        if (ownerUid != _ownerUid) return;
+        await refresh();
+        if (_isOnline && _retryAutomatically) {
+          unawaited(_requestSync(automatic: true));
+        }
+      } else {
+        await refresh();
+        if (ownerUid != _ownerUid) return;
+        _message = _restoreMessage;
+        notifyListeners();
       }
     } catch (error) {
       _error = 'Could not prepare local uploads. $error';
       notifyListeners();
     }
+  }
+
+  /// Attempts to restore this user's cloud data. The shared preference flag is
+  /// only written after a fully successful restore.
+  Future<bool> _attemptRestore(String ownerUid) async {
+    if (_restoring) return false;
+    if (!_isOnline) {
+      _message = _restoreMessage;
+      _error = null;
+      notifyListeners();
+      return false;
+    }
+
+    _restoring = true;
+    _message = 'Restoring from cloud...';
+    _error = null;
+    notifyListeners();
+    try {
+      final report = await _restoreService.restore(ownerUid);
+      if (ownerUid != _ownerUid) return false;
+      final preferences = await _getPreferences();
+      await preferences.setBool('$_restorePrefix$ownerUid', true);
+      if (ownerUid != _ownerUid) return false;
+
+      _restoreComplete = true;
+      _lastRestoreReport = report;
+      _restoreGeneration++;
+      _message = report.summary;
+      await refresh();
+      return true;
+    } catch (_) {
+      if (ownerUid == _ownerUid) {
+        _restoreComplete = false;
+        _message = _restoreMessage;
+      }
+      return false;
+    } finally {
+      _restoring = false;
+      notifyListeners();
+    }
+  }
+
+  /// Restores the cloud copy on demand, for example from Settings. Safe to call
+  /// repeatedly; restored rows are marked synced so they are not re-uploaded.
+  Future<RestoreReport?> restoreNow() async {
+    final ownerUid = _ownerUid;
+    if (ownerUid == null || _syncing) return null;
+    if (!_isOnline) {
+      _message = _restoreMessage;
+      notifyListeners();
+      return null;
+    }
+    final restored = await _attemptRestore(ownerUid);
+    if (!restored) return null;
+    return _lastRestoreReport;
   }
 
   Future<SharedPreferences> _getPreferences() async {
@@ -215,6 +316,19 @@ class SyncProvider extends ChangeNotifier {
   Future<void> _requestSync({required bool automatic}) async {
     final ownerUid = _ownerUid;
     if (ownerUid == null || (automatic && !_retryAutomatically)) return;
+
+    // Refuse to upload for a uid until its cloud restore has succeeded.
+    if (!_restoreComplete) {
+      final restored = await _attemptRestore(ownerUid);
+      if (!restored || _ownerUid != ownerUid) {
+        if (_ownerUid == ownerUid) {
+          _message = _restoreMessage;
+          notifyListeners();
+        }
+        return;
+      }
+    }
+
     if (_syncing) {
       _syncAgain = true;
       return;

@@ -96,7 +96,8 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
           ..addAll(answers);
         _controllers.clear();
         for (final question in questions) {
-          if (question.type != QuestionType.checkboxes) {
+          if (question.type != QuestionType.checkboxes &&
+              question.type != QuestionType.singleChoice) {
             _controllers[question.id] = TextEditingController(
               text: answers[question.id]?.toString() ?? '',
             );
@@ -352,6 +353,40 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
                     ),
                   ],
                 ),
+              ),
+          ],
+        );
+      case QuestionType.singleChoice:
+        final selected = _answers[question.id]?.toString();
+        input = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            RadioGroup<String>(
+              groupValue: selected,
+              onChanged: (value) => _updateAnswer(question, value),
+              child: Column(
+                children: [
+                  for (final option in question.options)
+                    RadioListTile<String>(
+                      value: option,
+                      title: Text(option),
+                      toggleable: !question.required,
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+            ),
+            if (!question.required && selected != null && selected.isNotEmpty)
+              TextButton.icon(
+                onPressed: () => _updateAnswer(question, null),
+                style: TextButton.styleFrom(
+                  alignment: Alignment.centerLeft,
+                  minimumSize: const Size(48, 48),
+                ),
+                icon: const Icon(Icons.clear),
+                label: const Text('Clear selection'),
               ),
           ],
         );

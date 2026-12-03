@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -21,8 +23,20 @@ class RecordProvider extends ChangeNotifier {
   String? _ownerUid;
   Future<void> Function()? _onLocalDataChanged;
   String? _error;
+  int _restoreGeneration = 0;
 
   String? get error => _error;
+
+  void applyRestoreGeneration(int generation) {
+    if (_restoreGeneration == generation) return;
+    _restoreGeneration = generation;
+    final templateIds = _recordsByTemplate.keys.toList(growable: false);
+    _details.clear();
+    _detailErrors.clear();
+    for (final templateId in templateIds) {
+      unawaited(loadRecords(templateId));
+    }
+  }
 
   List<FormRecord> recordsFor(String templateId) =>
       List.unmodifiable(_recordsByTemplate[templateId] ?? const []);

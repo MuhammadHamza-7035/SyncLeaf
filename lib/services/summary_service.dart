@@ -17,6 +17,7 @@ class SummaryService {
     }
 
     final checkboxes = <CheckboxQuestionSummary>[];
+    final singleChoices = <SingleChoiceQuestionSummary>[];
     final numbers = <NumberQuestionSummary>[];
     for (final entry in definitionsById.entries) {
       final questionId = entry.key;
@@ -49,14 +50,45 @@ class SummaryService {
           final percent = records.isEmpty
               ? 0
               : (count * 100 / records.length).round();
-          return CheckboxOptionSummary(
-            option: option,
-            count: count,
-            percent: percent,
-          );
+          return OptionSummary(option: option, count: count, percent: percent);
         }).toList();
         checkboxes.add(
           CheckboxQuestionSummary(
+            questionId: questionId,
+            label: latestQuestion.label,
+            options: optionSummaries,
+          ),
+        );
+      }
+
+      final singleChoiceDefinitions = definitions
+          .where((question) => question.type == QuestionType.singleChoice)
+          .toList();
+      if (singleChoiceDefinitions.isNotEmpty) {
+        final options = <String>[];
+        for (final question in singleChoiceDefinitions) {
+          for (final option in question.options) {
+            if (!options.contains(option)) options.add(option);
+          }
+        }
+        final optionSummaries = options.map((option) {
+          final count = records.where((record) {
+            final versionQuestions = questionsByVersion[record.templateVersion];
+            final versionQuestion = versionQuestions
+                ?.where((question) => question.id == questionId)
+                .firstOrNull;
+            if (versionQuestion?.type != QuestionType.singleChoice) {
+              return false;
+            }
+            return record.answers[questionId]?.toString() == option;
+          }).length;
+          final percent = records.isEmpty
+              ? 0
+              : (count * 100 / records.length).round();
+          return OptionSummary(option: option, count: count, percent: percent);
+        }).toList();
+        singleChoices.add(
+          SingleChoiceQuestionSummary(
             questionId: questionId,
             label: latestQuestion.label,
             options: optionSummaries,
@@ -108,6 +140,7 @@ class SummaryService {
     return SummaryResult(
       totalRecords: records.length,
       checkboxQuestions: checkboxes,
+      singleChoiceQuestions: singleChoices,
       numberQuestions: numbers,
     );
   }
@@ -117,11 +150,13 @@ class SummaryResult {
   const SummaryResult({
     required this.totalRecords,
     required this.checkboxQuestions,
+    required this.singleChoiceQuestions,
     required this.numberQuestions,
   });
 
   final int totalRecords;
   final List<CheckboxQuestionSummary> checkboxQuestions;
+  final List<SingleChoiceQuestionSummary> singleChoiceQuestions;
   final List<NumberQuestionSummary> numberQuestions;
 }
 
@@ -134,11 +169,23 @@ class CheckboxQuestionSummary {
 
   final String questionId;
   final String label;
-  final List<CheckboxOptionSummary> options;
+  final List<OptionSummary> options;
 }
 
-class CheckboxOptionSummary {
-  const CheckboxOptionSummary({
+class SingleChoiceQuestionSummary {
+  const SingleChoiceQuestionSummary({
+    required this.questionId,
+    required this.label,
+    required this.options,
+  });
+
+  final String questionId;
+  final String label;
+  final List<OptionSummary> options;
+}
+
+class OptionSummary {
+  const OptionSummary({
     required this.option,
     required this.count,
     required this.percent,

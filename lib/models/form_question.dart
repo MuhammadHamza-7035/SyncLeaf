@@ -1,4 +1,11 @@
-enum QuestionType { shortText, longText, number, date, checkboxes }
+enum QuestionType {
+  shortText,
+  longText,
+  number,
+  date,
+  checkboxes,
+  singleChoice,
+}
 
 class FormQuestion {
   const FormQuestion({

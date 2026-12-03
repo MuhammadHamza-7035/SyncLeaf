@@ -7,10 +7,81 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:syncleaf/data/local/app_database.dart';
 import 'package:syncleaf/data/repositories/record_repository.dart';
 import 'package:syncleaf/data/repositories/template_repository.dart';
+import 'package:syncleaf/models/form_question.dart';
 import 'package:syncleaf/services/export_service.dart';
 
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test(
+    'exports single choice counts and percents to the summary sheet',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'syncleaf_export_choice_',
+      );
+      final database = AppDatabase(
+        factory: databaseFactoryFfi,
+        path: p.join(directory.path, 'export_choice.db'),
+      );
+
+      try {
+        await database.activateUser('export-choice-user');
+        final templateRepository = TemplateRepository(database: database);
+        final recordRepository = RecordRepository(database: database);
+        final template = await templateRepository.createTemplate(
+          id: 'choice-export',
+          name: 'Choice Export',
+          questions: const [
+            FormQuestion(
+              id: 'visit_type',
+              label: 'Visit type',
+              type: QuestionType.singleChoice,
+              required: true,
+              options: ['New visit', 'Follow-up'],
+            ),
+          ],
+        );
+        await recordRepository.createRecord(
+          id: 'choice-export-record',
+          templateId: template.id,
+          templateVersion: template.version,
+          answers: const {'visit_type': 'Follow-up'},
+        );
+
+        final service = ExportService(
+          recordRepository: recordRepository,
+          templateRepository: templateRepository,
+          temporaryDirectoryProvider: () async => directory,
+          shareFile: (_) async {},
+        );
+        final data = await service.load(template.id);
+        final options = data.summary.singleChoiceQuestions.single.options;
+        expect(options.map((option) => option.option), [
+          'New visit',
+          'Follow-up',
+        ]);
+        expect(options.map((option) => option.count), [0, 1]);
+        expect(options.map((option) => option.percent), [0, 100]);
+
+        final file = await service.exportAndShare(data);
+        final workbook = Excel.decodeBytes(await file.readAsBytes());
+        final summaryRows = workbook.tables['Summary']!.rows;
+        final singleChoiceRows = summaryRows
+            .where((row) => row[0]?.value.toString() == 'Single choice')
+            .toList();
+        expect(singleChoiceRows, hasLength(2));
+        expect(singleChoiceRows.first[1]?.value.toString(), 'Visit type');
+        expect(singleChoiceRows.first[2]?.value.toString(), 'New visit');
+        expect(singleChoiceRows.first[3]?.value.toString(), '0');
+        expect(singleChoiceRows.last[2]?.value.toString(), 'Follow-up');
+        expect(singleChoiceRows.last[3]?.value.toString(), '1');
+        expect(singleChoiceRows.last[4]?.value.toString(), '100');
+      } finally {
+        await database.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
 
   test(
     'exports records and matching summary sheets, then shares the file',

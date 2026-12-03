@@ -10,6 +10,7 @@ An offline-first form builder and field data collection app, built with Flutter 
 - **Record management:** search, view, edit and delete records.
 - **Summary and export:** totals, checkbox percentages and number statistics, exported to Excel (`.xlsx`).
 - **Cloud sync:** uploads to Cloud Firestore with pending, synced and failed statuses, automatic retry and a manual **Retry now** button.
+- **Restore from cloud:** downloads your templates and records on a new or reinstalled device, while keeping local unsynced changes.
 - **Security:** email/password sign-in and account registration, encrypted local database and optional app lock (biometrics or device PIN).
 
 ## Tech stack
@@ -103,9 +104,14 @@ firestore.rules     Cloud access rules
 
 The local database is the source of truth. New and changed data is marked **pending** and uploaded when the device is online and automatic retry is enabled. Successful uploads become **synced**; unsuccessful ones become **failed** and can be retried.
 
+Data can be downloaded to a new or reinstalled device with **Restore from cloud** on the Settings screen. The first restore runs before anything is uploaded for a signed-in account, so the seeded local template cannot overwrite your real cloud data. Restored rows are marked synced, and local-only or unsynced rows are never replaced.
+
 ## Limitations
 
 - Sync does not run in the background while the app is closed.
 - Exported Excel files are **not encrypted**.
+- Drafts are device-local, so a device swap loses in-progress forms.
+- There are no tombstones: restore cannot apply remote deletions, and a stale device can resurrect deleted data.
+- An older app restores an unknown question type as short text.
 - Developed for Android; other platforms are not verified.
 - This is an academic project and has not been audited for use with real patient data.

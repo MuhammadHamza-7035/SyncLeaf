@@ -4,6 +4,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../../models/form_question.dart';
 import '../../models/form_record.dart';
+import '../../services/restore_service.dart';
 import '../local/app_database.dart';
 
 class RecordDetails {
@@ -27,11 +28,111 @@ class RecordSyncItem {
   final String title;
 }
 
+class CloudRecordRestoreResult {
+  const CloudRecordRestoreResult({
+    required this.restored,
+    required this.skipped,
+    this.restoredIds = const {},
+  });
+
+  final int restored;
+  final int skipped;
+  final Set<String> restoredIds;
+}
+
 class RecordRepository {
   RecordRepository({AppDatabase? database})
     : _database = database ?? AppDatabase.instance;
 
   final AppDatabase _database;
+
+  /// Upserts cloud records as synced after their templates exist locally.
+  ///
+  /// Local-only rows and pending or failed rows always win. Records whose
+  /// template does not exist locally are skipped and counted. No row is ever
+  /// deleted and `deleted` is never set to 1.
+  Future<CloudRecordRestoreResult> restoreFromCloud(
+    String uid,
+    List<CloudRecord> records,
+  ) async {
+    final db = await _database.database;
+    var restored = 0;
+    var skipped = 0;
+    final restoredIds = <String>{};
+
+    for (final record in records) {
+      // Limitation: cloud tombstones are not applied, so a remote deletion is
+      // not removed from this device.
+      if (record.deleted) {
+        skipped++;
+        continue;
+      }
+
+      var didRestore = false;
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'records',
+          columns: const ['owner_uid', 'sync_status'],
+          where: 'id = ?',
+          whereArgs: [record.id],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final row = existing.first;
+          if (row['owner_uid'] != uid) return;
+          final status = row['sync_status'];
+          if (status == SyncStatus.pending.name ||
+              status == SyncStatus.failed.name) {
+            return;
+          }
+        }
+
+        final templateRows = await txn.query(
+          'templates',
+          columns: const ['id'],
+          where: 'id = ? AND owner_uid = ? AND deleted = 0',
+          whereArgs: [record.templateId, uid],
+          limit: 1,
+        );
+        if (templateRows.isEmpty) return;
+
+        final values = <String, Object?>{
+          'template_id': record.templateId,
+          'owner_uid': uid,
+          'template_version': record.templateVersion,
+          'answers_json': jsonEncode(record.answers),
+          'created_at': normaliseCloudTimestamp(record.createdAt),
+          'updated_at': normaliseCloudTimestamp(record.updatedAt),
+          'sync_status': SyncStatus.synced.name,
+          'deleted': 0,
+        };
+        if (existing.isEmpty) {
+          await txn.insert('records', {'id': record.id, ...values});
+        } else {
+          await txn.update(
+            'records',
+            values,
+            where: 'id = ? AND owner_uid = ?',
+            whereArgs: [record.id, uid],
+          );
+        }
+        didRestore = true;
+      });
+
+      if (didRestore) {
+        restored++;
+        restoredIds.add(record.id);
+      } else {
+        skipped++;
+      }
+    }
+
+    return CloudRecordRestoreResult(
+      restored: restored,
+      skipped: skipped,
+      restoredIds: restoredIds,
+    );
+  }
 
   Future<int?> getCurrentTemplateVersion(String templateId) async {
     final ownerUid = _database.ownerUid;
@@ -267,14 +368,25 @@ class RecordRepository {
     return changed > 0;
   }
 
-  Future<void> markAllPending() async {
+  Future<void> markAllPending({Set<String> excludeIds = const {}}) async {
     final ownerUid = _requireOwner();
     final db = await _database.database;
+    if (excludeIds.isEmpty) {
+      await db.update(
+        'records',
+        {'sync_status': SyncStatus.pending.name},
+        where: 'owner_uid = ?',
+        whereArgs: [ownerUid],
+      );
+      return;
+    }
+    final excluded = excludeIds.toList(growable: false);
+    final placeholders = List.filled(excluded.length, '?').join(', ');
     await db.update(
       'records',
       {'sync_status': SyncStatus.pending.name},
-      where: 'owner_uid = ?',
-      whereArgs: [ownerUid],
+      where: 'owner_uid = ? AND id NOT IN ($placeholders)',
+      whereArgs: [ownerUid, ...excluded],
     );
   }
 
