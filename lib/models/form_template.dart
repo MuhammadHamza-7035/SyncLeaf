@@ -8,6 +8,9 @@ class FormTemplate {
     required this.questions,
     this.questionCount,
     this.recordCount,
+    this.isShared = false,
+    this.shareRole,
+    this.sharedOwnerUid,
   });
 
   final String id;
@@ -16,4 +19,7 @@ class FormTemplate {
   final List<FormQuestion> questions;
   final int? questionCount;
   final int? recordCount;
+  final bool isShared;
+  final String? shareRole;
+  final String? sharedOwnerUid;
 }

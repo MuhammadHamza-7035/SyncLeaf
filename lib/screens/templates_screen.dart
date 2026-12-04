@@ -144,6 +144,10 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
     context.push('/templates/${template.id}/edit');
   }
 
+  void _openTeam(FormTemplate template) {
+    context.push('/templates/${template.id}/team');
+  }
+
   Future<void> _rename(FormTemplate template) async {
     final name = await showDialog<String>(
       context: context,
@@ -367,22 +371,34 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                     ),
                                     onSelected: (value) {
                                       switch (value) {
+                                        case 'team':
+                                          _openTeam(template);
                                         case 'rename':
                                           _rename(template);
                                         case 'delete':
                                           _delete(template);
                                       }
                                     },
-                                    itemBuilder: (context) => const [
-                                      PopupMenuItem(
-                                        value: 'rename',
-                                        child: Text('Rename'),
-                                      ),
-                                      PopupMenuItem(
-                                        value: 'delete',
-                                        child: Text('Delete'),
-                                      ),
-                                    ],
+                                    itemBuilder: (context) {
+                                      final owned =
+                                          !template.isShared ||
+                                          template.shareRole == 'lead';
+                                      return [
+                                        if (owned)
+                                          const PopupMenuItem(
+                                            value: 'team',
+                                            child: Text('Team'),
+                                          ),
+                                        const PopupMenuItem(
+                                          value: 'rename',
+                                          child: Text('Rename'),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Delete'),
+                                        ),
+                                      ];
+                                    },
                                   ),
                                 ],
                               ),

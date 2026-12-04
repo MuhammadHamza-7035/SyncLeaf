@@ -7,6 +7,9 @@ import '../../models/form_record.dart';
 import '../../models/form_template.dart';
 import '../../services/restore_service.dart';
 import '../local/app_database.dart';
+import 'permission_exception.dart';
+
+export 'permission_exception.dart';
 
 class TemplateNameException implements Exception {
   const TemplateNameException(this.message);
@@ -184,6 +187,9 @@ class TemplateRepository {
           questions: questions,
           questionCount: questions.length,
           recordCount: (recordCountRow.first['count'] as num?)?.toInt() ?? 0,
+          isShared: row['is_shared'] == 1,
+          shareRole: row['share_role'] as String?,
+          sharedOwnerUid: row['shared_owner_uid'] as String?,
         ),
       );
     }
@@ -217,6 +223,9 @@ class TemplateRepository {
       questions: questions,
       questionCount: questions.length,
       recordCount: (recordCountRow.first['count'] as num?)?.toInt() ?? 0,
+      isShared: row['is_shared'] == 1,
+      shareRole: row['share_role'] as String?,
+      sharedOwnerUid: row['shared_owner_uid'] as String?,
     );
   }
 
@@ -393,6 +402,35 @@ class TemplateRepository {
     return (await getTemplate(id))!;
   }
 
+  Future<void> setTemplateShared(
+    String templateId,
+    String role,
+    String ownerUid,
+  ) async {
+    final activeUid = _requireOwner();
+    final db = await _database.database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'templates',
+        {'is_shared': 1, 'share_role': role, 'shared_owner_uid': ownerUid},
+        where: 'id = ? AND owner_uid = ?',
+        whereArgs: [templateId, activeUid],
+      );
+      await txn.update(
+        'records',
+        {'is_shared': 1},
+        where: 'template_id = ? AND owner_uid = ?',
+        whereArgs: [templateId, activeUid],
+      );
+      await txn.update(
+        'records',
+        {'author_uid': activeUid},
+        where: 'template_id = ? AND owner_uid = ? AND author_uid IS NULL',
+        whereArgs: [templateId, activeUid],
+      );
+    });
+  }
+
   Future<FormTemplate> importTemplate({
     required String id,
     required String name,
@@ -492,10 +530,11 @@ class TemplateRepository {
     required String name,
     required List<FormQuestion> questions,
   }) async {
-    final templateName = await _validateName(name, excludeId: id);
     final ownerUid = _requireOwner();
-    final db = await _database.database;
     final existing = await getTemplate(id);
+    if (existing != null) _requireTemplateEdit(existing);
+    final templateName = await _validateName(name, excludeId: id);
+    final db = await _database.database;
     if (existing == null) {
       return createTemplate(id: id, name: templateName, questions: questions);
     }
@@ -535,8 +574,10 @@ class TemplateRepository {
     required String id,
     required String name,
   }) async {
-    final templateName = await _validateName(name, excludeId: id);
     final ownerUid = _requireOwner();
+    final existing = await getTemplate(id);
+    if (existing != null) _requireTemplateEdit(existing);
+    final templateName = await _validateName(name, excludeId: id);
     final db = await _database.database;
     final changed = await db.update(
       'templates',
@@ -554,6 +595,8 @@ class TemplateRepository {
 
   Future<bool> deleteTemplate(String id) async {
     final ownerUid = _requireOwner();
+    final existing = await getTemplate(id);
+    if (existing != null) _requireTemplateEdit(existing);
     final db = await _database.database;
     final now = DateTime.now().toUtc().toIso8601String();
     var deleted = false;
@@ -655,6 +698,17 @@ class TemplateRepository {
       throw StateError('A signed-in user is required for template changes.');
     }
     return ownerUid;
+  }
+
+  bool _canEditTemplate(FormTemplate template) =>
+      !template.isShared || template.shareRole == 'lead';
+
+  void _requireTemplateEdit(FormTemplate template) {
+    if (!_canEditTemplate(template)) {
+      throw const PermissionDeniedException(
+        'Only the team lead can change this template.',
+      );
+    }
   }
 
   Map<String, Object?> _questionToMap(FormQuestion question) => {

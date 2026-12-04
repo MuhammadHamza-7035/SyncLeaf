@@ -34,6 +34,12 @@ class AuthProvider extends ChangeNotifier {
     return null;
   }
 
+  String? get authorName {
+    final user = _user;
+    if (user == null) return null;
+    return _authorNameFor(user);
+  }
+
   bool get isInitializing => _initializing;
   bool get signingIn => _signingIn;
   bool get registering => _registering;
@@ -146,7 +152,7 @@ class AuthProvider extends ChangeNotifier {
       _displayName = null;
       _displayNameUid = null;
     } else {
-      await _database.activateUser(user.uid);
+      await _database.activateUser(user.uid, displayName: _authorNameFor(user));
       if (_displayNameUid != null && _displayNameUid != user.uid) {
         _displayName = null;
         _displayNameUid = null;
@@ -155,6 +161,16 @@ class AuthProvider extends ChangeNotifier {
     _user = user;
     _error = null;
     if (notify) notifyListeners();
+  }
+
+  String? _authorNameFor(User user) {
+    final displayName = user.displayName?.trim();
+    if (displayName != null && displayName.isNotEmpty) return displayName;
+    if (_displayNameUid == user.uid) return _displayName;
+    final email = user.email?.trim();
+    if (email == null || email.isEmpty) return null;
+    final at = email.indexOf('@');
+    return at > 0 ? email.substring(0, at) : email;
   }
 
   String _authErrorMessage(FirebaseAuthException error) {

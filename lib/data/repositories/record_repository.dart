@@ -6,6 +6,9 @@ import '../../models/form_question.dart';
 import '../../models/form_record.dart';
 import '../../services/restore_service.dart';
 import '../local/app_database.dart';
+import 'permission_exception.dart';
+
+export 'permission_exception.dart';
 
 class RecordDetails {
   const RecordDetails({required this.record, required this.questions});
@@ -263,6 +266,7 @@ class RecordRepository {
   }) async {
     final ownerUid = _requireOwner();
     final db = await _database.database;
+    final sharing = await _templateSharing(templateId, ownerUid);
     final now = DateTime.now().toUtc().toIso8601String();
     await db.transaction((txn) async {
       await txn.insert('records', {
@@ -275,6 +279,9 @@ class RecordRepository {
         'updated_at': now,
         'sync_status': SyncStatus.pending.name,
         'deleted': 0,
+        'author_uid': ownerUid,
+        'author_name': _database.ownerDisplayName,
+        'is_shared': sharing.isShared ? 1 : 0,
       });
       await txn.delete(
         'record_drafts',
@@ -295,6 +302,16 @@ class RecordRepository {
     final record = await getRecord(templateId, recordId);
     if (record == null) throw StateError('Record not found.');
 
+    final sharing = await _templateSharing(templateId, ownerUid);
+    if (sharing.isShared) {
+      final authorUid = record.authorUid;
+      if (authorUid != null && authorUid != ownerUid) {
+        throw const PermissionDeniedException(
+          'Only the author can edit this record.',
+        );
+      }
+    }
+
     await db.update(
       'records',
       {
@@ -311,6 +328,29 @@ class RecordRepository {
   Future<void> deleteRecord(String templateId, String recordId) async {
     final ownerUid = _requireOwner();
     final db = await _database.database;
+    final rows = await db.query(
+      'records',
+      columns: const ['author_uid'],
+      where: 'template_id = ? AND owner_uid = ? AND id = ? AND deleted = 0',
+      whereArgs: [templateId, ownerUid, recordId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+
+    final sharing = await _templateSharing(templateId, ownerUid);
+    if (sharing.isShared) {
+      final authorUid = rows.first['author_uid'] as String?;
+      final canDelete =
+          authorUid == null ||
+          authorUid == ownerUid ||
+          sharing.shareRole == 'lead';
+      if (!canDelete) {
+        throw const PermissionDeniedException(
+          'Only the author or the team lead can delete this record.',
+        );
+      }
+    }
+
     await db.update(
       'records',
       {
@@ -366,6 +406,17 @@ class RecordRepository {
       whereArgs: [id, ownerUid, expectedUpdatedAt],
     );
     return changed > 0;
+  }
+
+  Future<void> markTemplatePending(String templateId) async {
+    final ownerUid = _requireOwner();
+    final db = await _database.database;
+    await db.update(
+      'records',
+      {'sync_status': SyncStatus.pending.name},
+      where: 'template_id = ? AND owner_uid = ?',
+      whereArgs: [templateId, ownerUid],
+    );
   }
 
   Future<void> markAllPending({Set<String> excludeIds = const {}}) async {
@@ -429,6 +480,25 @@ class RecordRepository {
     return ownerUid;
   }
 
+  Future<({bool isShared, String? shareRole})> _templateSharing(
+    String templateId,
+    String ownerUid,
+  ) async {
+    final db = await _database.database;
+    final rows = await db.query(
+      'templates',
+      columns: const ['is_shared', 'share_role'],
+      where: 'id = ? AND owner_uid = ?',
+      whereArgs: [templateId, ownerUid],
+      limit: 1,
+    );
+    if (rows.isEmpty) return (isShared: false, shareRole: null);
+    return (
+      isShared: rows.first['is_shared'] == 1,
+      shareRole: rows.first['share_role'] as String?,
+    );
+  }
+
   Future<String> getTitle(FormRecord record) async {
     final questions = await getQuestions(
       record.templateId,
@@ -458,6 +528,9 @@ class RecordRepository {
       answers: answers,
       createdAt: DateTime.parse(row['created_at'] as String),
       syncStatus: status,
+      authorUid: row['author_uid'] as String?,
+      authorName: row['author_name'] as String?,
+      isShared: row['is_shared'] == 1,
     );
   }
 

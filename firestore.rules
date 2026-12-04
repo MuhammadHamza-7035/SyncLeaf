@@ -2,16 +2,176 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{uid}/templates/{templateId} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
 
-      match /versions/{versionId} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
-      }
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+
+    function templatePath(templateId) {
+      return /databases/$(database)/documents/shared_templates/$(templateId);
+    }
+    function templateExists(templateId) { return exists(templatePath(templateId)); }
+    function templateData(templateId) { return get(templatePath(templateId)).data; }
+    function memberPath(templateId, memberUid) {
+      return /databases/$(database)/documents/shared_templates/$(templateId)/members/$(memberUid);
+    }
+    function memberExists(templateId, memberUid) { return exists(memberPath(templateId, memberUid)); }
+
+    function isOwner(templateId) {
+      return signedIn()
+        && templateExists(templateId)
+        && templateData(templateId).get('ownerUid', '') == me();
+    }
+    function isMember(templateId) {
+      return signedIn() && (isOwner(templateId) || memberExists(templateId, me()));
     }
 
-    match /users/{uid}/records/{recordId} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    function invitePath(code) { return /databases/$(database)/documents/invites/$(code); }
+    function inviteExists(code) { return exists(invitePath(code)); }
+    function inviteData(code) { return get(invitePath(code)).data; }
+    function inviteUsable(code, templateId) {
+      return inviteExists(code)
+        && inviteData(code).get('templateId', '') == templateId
+        && inviteData(code).get('usedBy', null) == null
+        && inviteData(code).get('expiresAt', request.time) > request.time;
+    }
+
+    function nameOk(name) { return name is string && name.size() > 0 && name.size() <= 80; }
+
+    function validTemplateCreate() {
+      return signedIn()
+        && request.resource.data.get('ownerUid', '') == me()
+        && nameOk(request.resource.data.get('name', ''))
+        && request.resource.data.get('currentVersion', 0) is int
+        && request.resource.data.get('currentVersion', 0) >= 1
+        && request.resource.data.get('deleted', false) == false
+        && request.resource.data.get('updatedAt', request.time) == request.time;
+    }
+
+    // Personal data: unchanged behaviour.
+    match /users/{userId}/templates/{templateId} {
+      allow read, write: if signedIn() && me() == userId;
+      match /versions/{versionId} {
+        allow read, write: if signedIn() && me() == userId;
+      }
+    }
+    match /users/{userId}/records/{recordId} {
+      allow read, write: if signedIn() && me() == userId;
+    }
+
+    // Each user's own team-discovery index.
+    match /users/{userId}/shared/{templateId} {
+      allow read: if signedIn() && me() == userId;
+      allow create: if signedIn() && me() == userId
+        && request.resource.data.get('templateId', '') == templateId
+        && request.resource.data.get('role', '') in ['lead', 'member'];
+      allow delete: if signedIn() && me() == userId;
+      allow update: if false;
+    }
+
+    match /shared_templates/{templateId} {
+      allow get: if isMember(templateId);
+      allow create: if validTemplateCreate();
+      allow update: if isOwner(templateId)
+        && request.resource.data.get('ownerUid', '') == resource.data.get('ownerUid', '')
+        && nameOk(request.resource.data.get('name', ''))
+        && request.resource.data.get('currentVersion', 0) is int
+        && request.resource.data.get('currentVersion', 0) >= resource.data.get('currentVersion', 0)
+        && request.resource.data.get('updatedAt', request.time) == request.time;
+      allow delete: if false;   // soft delete so members can learn about it
+    }
+
+    match /shared_templates/{templateId}/versions/{versionId} {
+      allow get, list: if isMember(templateId);
+      allow create, update: if isOwner(templateId);
+      allow delete: if false;
+    }
+
+    // Only the lead can see the member list.
+    match /shared_templates/{templateId}/members/{memberUid} {
+      allow get, list: if isOwner(templateId);
+
+      allow create: if signedIn() && memberUid == me() && (
+        (request.resource.data.get('role', '') == 'lead' && isOwner(templateId))
+        ||
+        (request.resource.data.get('role', '') == 'member'
+          && request.resource.data.get('displayName', '') is string
+          && request.resource.data.get('displayName', '').size() <= 60
+          && inviteUsable(request.resource.data.get('inviteCode', ''), templateId)
+          // The same batch must consume the code (single use).
+          && getAfter(invitePath(request.resource.data.get('inviteCode', ''))).data.get('usedBy', null) == me())
+      );
+
+      // Lead removes members; a member may leave; the lead cannot remove themselves.
+      allow delete: if signedIn() && (
+        (isOwner(templateId) && memberUid != me())
+        ||
+        (memberUid == me() && resource.data.get('role', '') == 'member')
+      );
+      allow update: if false;   // no self-promotion
+    }
+
+    match /shared_templates/{templateId}/records/{recordId} {
+      allow get, list: if isMember(templateId);
+
+      allow create: if isMember(templateId)
+        && request.resource.data.get('id', '') == recordId
+        && request.resource.data.get('templateId', '') == templateId
+        && request.resource.data.get('authorUid', '') == me()
+        && request.resource.data.get('authorName', '') is string
+        && request.resource.data.get('authorName', '').size() <= 60
+        && request.resource.data.get('templateVersion', 0) is int
+        && request.resource.data.get('answers', {}) is map
+        && request.resource.data.get('deleted', false) == false
+        && request.resource.data.get('updatedAt', request.time) == request.time;
+
+      allow update: if isMember(templateId)
+        && request.resource.data.get('authorUid', '') == resource.data.get('authorUid', '')
+        && request.resource.data.get('authorName', '') == resource.data.get('authorName', '')
+        && request.resource.data.get('templateId', '') == resource.data.get('templateId', '')
+        && request.resource.data.get('updatedAt', request.time) == request.time
+        && (
+          // A member may edit or soft-delete their own live record.
+          (resource.data.get('authorUid', '') == me()
+            && resource.data.get('deleted', false) == false)
+          ||
+          // The lead may delete anyone's record, but not change its answers.
+          (isOwner(templateId)
+            && request.resource.data.get('deleted', false) == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'updatedAt']))
+        );
+
+      allow delete: if false;   // tombstones only
+    }
+
+    match /invites/{code} {
+      // A signed-in holder of an unused, unexpired code may read it.
+      allow get: if signedIn()
+        && inviteExists(code)
+        && code.size() == 20
+        && inviteData(code).get('usedBy', null) == null
+        && inviteData(code).get('expiresAt', request.time) > request.time;
+
+      // Lead listing; the client must query where('ownerUid', '==', uid).
+      allow list: if signedIn() && resource.data.get('ownerUid', '') == me();
+
+      allow create: if signedIn()
+        && code.matches('^[A-HJ-NP-Z2-9]{20}$')
+        && request.resource.data.get('ownerUid', '') == me()
+        && request.resource.data.get('templateId', '') != ''
+        && isOwner(request.resource.data.get('templateId', ''))
+        && request.resource.data.get('usedBy', null) == null
+        && request.resource.data.get('expiresAt', request.time) > request.time
+        && request.resource.data.get('expiresAt', request.time) < request.time + duration.value(30, 'd')
+        && request.resource.data.get('createdAt', request.time) == request.time;
+
+      // Redemption: only together with creating my member document in the same batch.
+      allow update: if signedIn()
+        && resource.data.get('usedBy', null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
+        && request.resource.data.get('usedBy', null) == me()
+        && existsAfter(memberPath(resource.data.get('templateId', ''), me()));
+
+      allow delete: if signedIn() && resource.data.get('ownerUid', '') == me();
     }
 
     match /{document=**} {

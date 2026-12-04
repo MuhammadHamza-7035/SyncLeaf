@@ -27,25 +27,29 @@ class AppDatabase {
 
   static final AppDatabase instance = AppDatabase();
 
-  static const _schemaVersion = 2;
+  static const _schemaVersion = 3;
   static const _legacyFileName = 'syncleaf.db';
   static const _secureFileName = 'syncleaf_secure.db';
-  static const _tables = [
+  static const _ownerUidTables = [
     'templates',
     'template_versions',
     'records',
     'record_drafts',
   ];
+  static const _tables = [..._ownerUidTables, 'team_members', 'team_invites'];
 
   final DatabaseFactory? _factory;
   final String? _path;
   final DatabaseKeyService? _keyService;
   Database? _database;
   String? _ownerUid;
+  String? _ownerDisplayName;
 
   bool get _usesSecureStorage => _factory == null;
 
   String? get ownerUid => _ownerUid;
+
+  String? get ownerDisplayName => _ownerDisplayName;
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -103,7 +107,10 @@ class AppDatabase {
         current_version INTEGER NOT NULL,
         updated_at TEXT NOT NULL,
         sync_status TEXT NOT NULL,
-        deleted INTEGER NOT NULL DEFAULT 0
+        deleted INTEGER NOT NULL DEFAULT 0,
+        is_shared INTEGER NOT NULL DEFAULT 0,
+        share_role TEXT,
+        shared_owner_uid TEXT
       )
     ''');
     await db.execute('''
@@ -128,6 +135,9 @@ class AppDatabase {
         updated_at TEXT NOT NULL,
         sync_status TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0,
+        author_uid TEXT,
+        author_name TEXT,
+        is_shared INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY (template_id) REFERENCES templates(id)
           ON DELETE CASCADE
       )
@@ -142,7 +152,36 @@ class AppDatabase {
           ON DELETE CASCADE
       )
     ''');
+    await _createTeamTables(db);
     if (seed) await _seedPatientIntake(db);
+  }
+
+  Future<void> _createTeamTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS team_members (
+        owner_uid TEXT NOT NULL,
+        template_id TEXT NOT NULL,
+        member_uid TEXT NOT NULL,
+        display_name TEXT,
+        role TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (owner_uid, template_id, member_uid),
+        FOREIGN KEY (template_id) REFERENCES templates(id)
+          ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS team_invites (
+        owner_uid TEXT NOT NULL,
+        template_id TEXT NOT NULL,
+        code TEXT NOT NULL,
+        expires_at TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (owner_uid, code),
+        FOREIGN KEY (template_id) REFERENCES templates(id)
+          ON DELETE CASCADE
+      )
+    ''');
   }
 
   Future<void> _upgradeSchema(
@@ -151,10 +190,30 @@ class AppDatabase {
     int newVersion,
   ) async {
     if (oldVersion < 2) {
-      for (final table in _tables) {
+      for (final table in _ownerUidTables) {
         await db.execute('ALTER TABLE $table ADD COLUMN owner_uid TEXT');
       }
     }
+    if (oldVersion < 3) {
+      await _upgradeToTeamSchema(db);
+    }
+  }
+
+  Future<void> _upgradeToTeamSchema(Database db) async {
+    await db.execute(
+      'ALTER TABLE templates ADD COLUMN is_shared INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute('ALTER TABLE templates ADD COLUMN share_role TEXT');
+    await db.execute('ALTER TABLE templates ADD COLUMN shared_owner_uid TEXT');
+    await db.execute('ALTER TABLE records ADD COLUMN author_uid TEXT');
+    await db.execute('ALTER TABLE records ADD COLUMN author_name TEXT');
+    await db.execute(
+      'ALTER TABLE records ADD COLUMN is_shared INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute(
+      'UPDATE records SET author_uid = owner_uid WHERE author_uid IS NULL',
+    );
+    await _createTeamTables(db);
   }
 
   Future<void> _prepareSecureDatabase({
@@ -311,7 +370,14 @@ class AppDatabase {
       secure = await _openSecureDatabase(securePath, key, seed: false);
       for (final table in _tables) {
         if (!await _tableExists(secure, table)) continue;
-        if (!await _tableExists(legacy, table)) return false;
+        if (!await _tableExists(legacy, table)) {
+          final rows = await secure.rawQuery(
+            'SELECT COUNT(*) AS count FROM $table',
+          );
+          final count = (rows.first['count'] as num?)?.toInt() ?? 0;
+          if (count > 0) return false;
+          continue;
+        }
 
         final legacyColumns = await _tableColumns(legacy, table);
         final secureColumns = await _tableColumns(secure, table);
@@ -491,7 +557,7 @@ class AppDatabase {
     await db.close();
   }
 
-  Future<void> activateUser(String uid) async {
+  Future<void> activateUser(String uid, {String? displayName}) async {
     if (uid.isEmpty) throw ArgumentError.value(uid, 'uid');
     final db = await database;
     await db.transaction((transaction) async {
@@ -500,12 +566,21 @@ class AppDatabase {
           'owner_uid': uid,
         }, where: 'owner_uid IS NULL');
       }
+      await transaction.update(
+        'records',
+        {'author_uid': uid},
+        where: 'owner_uid = ? AND author_uid IS NULL',
+        whereArgs: [uid],
+      );
     });
     _ownerUid = uid;
+    final name = displayName?.trim();
+    _ownerDisplayName = name == null || name.isEmpty ? null : name;
   }
 
   Future<void> clearActiveUser() async {
     _ownerUid = null;
+    _ownerDisplayName = null;
   }
 
   Future<void> _seedPatientIntake(Database db) async {

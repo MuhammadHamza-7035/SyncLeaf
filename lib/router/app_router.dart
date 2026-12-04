@@ -11,6 +11,7 @@ import '../screens/register_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/sign_in_screen.dart';
 import '../screens/sync_status_screen.dart';
+import '../screens/team_screen.dart';
 import '../screens/templates_screen.dart';
 import '../widgets/main_shell.dart';
 
@@ -65,6 +66,12 @@ GoRouter createAppRouter(AuthProvider authProvider) => GoRouter(
                 GoRoute(
                   path: ':templateId/summary',
                   builder: (context, state) => ExportSummaryScreen(
+                    templateId: state.pathParameters['templateId']!,
+                  ),
+                ),
+                GoRoute(
+                  path: ':templateId/team',
+                  builder: (context, state) => TeamScreen(
                     templateId: state.pathParameters['templateId']!,
                   ),
                 ),
