@@ -135,6 +135,7 @@ class _AppLockGateState extends State<AppLockGate> {
   Widget build(BuildContext context) {
     if (_loading) {
       return MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         home: const Scaffold(body: Center(child: CircularProgressIndicator())),
       );
@@ -142,6 +143,7 @@ class _AppLockGateState extends State<AppLockGate> {
 
     if (_locked) {
       return MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         home: _LockScreen(
           authenticating: _authenticating,

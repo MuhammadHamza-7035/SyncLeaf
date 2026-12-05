@@ -83,6 +83,7 @@ class _SyncLeafAppState extends State<SyncLeafApp> {
           ),
         ],
         child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
           title: 'SyncLeaf',
           theme: AppTheme.light,
           routerConfig: _router,

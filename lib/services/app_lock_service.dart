@@ -43,7 +43,7 @@ class AppLockService {
 
   Future<bool> isEnabled() async {
     final preferences = await _prefs;
-    return preferences.getBool(_enabledKey) ?? true;
+    return preferences.getBool(_enabledKey) ?? false;
   }
 
   Future<void> setEnabled(bool enabled) async {
