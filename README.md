@@ -11,6 +11,7 @@ An offline-first form builder and field data collection app, built with Flutter 
 - **Summary and export:** totals, checkbox percentages and number statistics, exported to Excel (`.xlsx`).
 - **Cloud sync:** uploads to Cloud Firestore with pending, synced and failed statuses, automatic retry and a manual **Retry now** button.
 - **Restore from cloud:** downloads your templates and records on a new or reinstalled device, while keeping local unsynced changes.
+- **Team templates:** a lead shares a template with a team using single-use invite codes. Members collect records into the same form, see who wrote each record, and can leave the team; only the author edits a record, and only the author or the lead deletes one.
 - **Security:** email/password sign-in and account registration, encrypted local database and optional app lock (biometrics or device PIN).
 
 ## Tech stack
@@ -106,12 +107,35 @@ The local database is the source of truth. New and changed data is marked **pend
 
 Data can be downloaded to a new or reinstalled device with **Restore from cloud** on the Settings screen. The first restore runs before anything is uploaded for a signed-in account, so the seeded local template cannot overwrite your real cloud data. Restored rows are marked synced, and local-only or unsynced rows are never replaced.
 
+## Team templates
+
+A personal template becomes a team template when its lead shares it. The lead publishes the template, every version, the member list and an invite code; members join with a single-use 20-character code that expires after seven days. Authority is always the template's `ownerUid`, never a cached role.
+
+When the lead shares a template, the existing personal cloud copy is removed so a later restore cannot bring back a stale version. Member copies are read-only: they are downloaded from the team and never uploaded. Shared deletes are soft (a `deleted` tombstone), so every member's next pull removes the template locally. A member who leaves deletes their member document, their discovery index entry and their local copy. Removing a member also deletes every unused invite for that template.
+
+| Action | Personal | Team lead | Team member |
+| --- | --- | --- | --- |
+| Rename, delete or save the template | Yes | Yes | No |
+| Create, search, summarise and export records | Yes | Yes | Yes |
+| Edit a record | Yes | Author only | Author only |
+| Delete a record | Yes | Any author | Author only |
+| Manage invites and members | No | Yes | No |
+| Leave the team | No | No (delete instead) | Yes |
+
+The records list and detail screen show the author for shared records. Exports of shared templates include an **Author** column and a warning that the file contains other people's data.
+
 ## Limitations
 
 - Sync does not run in the background while the app is closed.
 - Exported Excel files are **not encrypted**.
 - Drafts are device-local, so a device swap loses in-progress forms.
-- There are no tombstones: restore cannot apply remote deletions, and a stale device can resurrect deleted data.
+- Personal cloud deletes are not tombstoned: restore cannot apply remote personal deletions, and a stale device can resurrect deleted personal data.
 - An older app restores an unknown question type as short text.
+- Two accounts on the same phone cannot both hold the same shared template. Test with two phones, or a phone and an emulator.
+- Removing a member cannot erase data already on their phone or exported from it.
+- Team tombstones and old template versions stay in Firestore.
+- The lead is the only administrator. There is no co-lead.
+- Members can see and export all team records, not just their own.
+- Lost invite codes are not recoverable. The lead creates a new one.
 - Developed for Android; other platforms are not verified.
 - This is an academic project and has not been audited for use with real patient data.

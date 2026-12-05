@@ -9,6 +9,7 @@ import '../models/form_record.dart';
 import '../models/form_template.dart';
 import '../providers/record_provider.dart';
 import '../providers/template_provider.dart';
+import '../services/team_permissions.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_card.dart';
@@ -32,6 +33,7 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
   final Set<String> _touched = {};
   bool _loading = true;
   bool _notFound = false;
+  bool _notAuthorized = false;
   bool _saving = false;
   bool _submitted = false;
   String? _loadError;
@@ -47,11 +49,13 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
     setState(() {
       _loading = true;
       _notFound = false;
+      _notAuthorized = false;
       _loadError = null;
     });
     try {
       final templateProvider = context.read<TemplateProvider>();
       final recordProvider = context.read<RecordProvider>();
+      final activeUid = recordProvider.activeUid;
       final template = await templateProvider.getTemplate(widget.templateId);
       if (template == null) {
         if (!mounted) return;
@@ -74,6 +78,18 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
           if (!mounted) return;
           setState(() {
             _notFound = true;
+            _loading = false;
+          });
+          return;
+        }
+        if (!TeamPermissions.canEditRecord(
+          details.record,
+          template,
+          activeUid,
+        )) {
+          if (!mounted) return;
+          setState(() {
+            _notAuthorized = true;
             _loading = false;
           });
           return;
@@ -476,6 +492,21 @@ class _NewRecordScreenState extends State<NewRecordScreen> {
       return Scaffold(
         appBar: AppBar(),
         body: const Center(child: Text('Not found')),
+      );
+    }
+    if (_notAuthorized) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'Only the author can edit this record.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+        ),
       );
     }
     if (_loadError != null) {

@@ -207,6 +207,144 @@ class TeamService {
     return invite;
   }
 
+  /// Redeems a single-use invite code.
+  ///
+  /// Reads `invites/{code}`, then commits one batch that creates my member
+  /// document, consumes the invite and adds the template to my discovery
+  /// index. Returns the joined template id so the caller can pull it.
+  Future<String> joinWithCode(String rawCode) async {
+    final uid = _requireUid();
+    final code = rawCode.trim().toUpperCase();
+    if (!_isInviteCode(code)) {
+      throw const TeamServiceException(
+        'That invite code is not valid. Check all 20 characters and try again.',
+      );
+    }
+
+    final inviteReference = _firestoreInstance.collection('invites').doc(code);
+    DocumentSnapshot<Map<String, dynamic>> invite;
+    try {
+      invite = await inviteReference.get();
+    } on FirebaseException catch (error) {
+      if (_inviteWasUnavailable(error)) {
+        throw const TeamServiceException(
+          'This invite code is invalid, already used, or expired.',
+        );
+      }
+      throw TeamServiceException(
+        'Could not check the invite code. ${error.message ?? error.code}',
+      );
+    }
+
+    if (!invite.exists) {
+      throw const TeamServiceException(
+        'That invite code is not valid. Check all 20 characters and try again.',
+      );
+    }
+
+    final data = invite.data() ?? const <String, dynamic>{};
+    final templateId = data['templateId'] is String
+        ? data['templateId'] as String
+        : '';
+    if (templateId.isEmpty) {
+      throw const TeamServiceException(
+        'That invite code is not valid. Check all 20 characters and try again.',
+      );
+    }
+    if (data['usedBy'] != null) {
+      throw const TeamServiceException(
+        'This invite code has already been used.',
+      );
+    }
+    final expiresAt = data['expiresAt'];
+    if (_isExpired(expiresAt)) {
+      throw const TeamServiceException('This invite code has expired.');
+    }
+
+    final indexReference = _firestoreInstance
+        .collection('users')
+        .doc(uid)
+        .collection('shared')
+        .doc(templateId);
+    final index = await indexReference.get();
+    if (index.exists || await _hasLocalTeamCopy(uid, templateId)) {
+      throw const TeamServiceException(
+        'You are already a member of this team.',
+      );
+    }
+
+    final memberReference = _firestoreInstance
+        .collection('shared_templates')
+        .doc(templateId)
+        .collection('members')
+        .doc(uid);
+
+    try {
+      final batch = _firestoreInstance.batch()
+        ..set(memberReference, {
+          'role': 'member',
+          'displayName': _displayName(uid),
+          'joinedAt': FieldValue.serverTimestamp(),
+          'inviteCode': code,
+        })
+        ..update(inviteReference, {
+          'usedBy': uid,
+          'usedAt': FieldValue.serverTimestamp(),
+        })
+        ..set(indexReference, {
+          'templateId': templateId,
+          'role': 'member',
+          'joinedAt': FieldValue.serverTimestamp(),
+        });
+      await batch.commit();
+    } on FirebaseException catch (error) {
+      if (error.code == 'already-exists') {
+        throw const TeamServiceException(
+          'You are already a member of this team.',
+        );
+      }
+      if (error.code == 'permission-denied') {
+        throw const TeamServiceException(
+          'Could not join this team. The invite code may have just been used.',
+        );
+      }
+      throw TeamServiceException(
+        'Could not join this team. ${error.message ?? error.code}',
+      );
+    }
+
+    return templateId;
+  }
+
+  bool _isInviteCode(String code) =>
+      RegExp(r'^[A-HJ-NP-Z2-9]{20}$').hasMatch(code);
+
+  bool _inviteWasUnavailable(FirebaseException error) =>
+      error.code == 'permission-denied' || error.code == 'not-found';
+
+  bool _isExpired(Object? value) {
+    final now = _clock().toUtc();
+    if (value is Timestamp) {
+      return !value.toDate().toUtc().isAfter(now);
+    }
+    if (value is DateTime) {
+      return !value.toUtc().isAfter(now);
+    }
+    return false;
+  }
+
+  Future<bool> _hasLocalTeamCopy(String uid, String templateId) async {
+    final db = await _database.database;
+    final rows = await db.query(
+      'templates',
+      columns: const ['id'],
+      where: 'id = ? AND owner_uid = ? AND is_shared = 1',
+      whereArgs: [templateId, uid],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<List<TeamMember>> listMembers(String templateId) async {
     final uid = _requireUid();
     final db = await _database.database;
@@ -232,6 +370,54 @@ class TeamService {
   }
 
   /// Removes a member and every unused invite code for this template.
+  /// Leaves a team as a member: removes my member document and my discovery
+  /// index entry from the cloud, then deletes the local copy.
+  Future<void> leaveTeam(String templateId) async {
+    final uid = _requireUid();
+    final template = await _templates.getTemplate(templateId);
+    if (template == null || !template.isShared) {
+      throw const TeamServiceException('This is not a team template.');
+    }
+    if (template.shareRole != 'member') {
+      throw const TeamServiceException(
+        'The team lead cannot leave this team. Delete the template instead.',
+      );
+    }
+
+    final templateReference = _firestoreInstance
+        .collection('shared_templates')
+        .doc(templateId);
+    final indexReference = _firestoreInstance
+        .collection('users')
+        .doc(uid)
+        .collection('shared')
+        .doc(templateId);
+    try {
+      final batch = _firestoreInstance.batch()
+        ..delete(templateReference.collection('members').doc(uid))
+        ..delete(indexReference);
+      await batch.commit();
+    } on FirebaseException catch (error) {
+      throw TeamServiceException(
+        error.code == 'permission-denied'
+            ? 'Could not leave this team. Connect to the internet and try again.'
+            : 'Could not leave this team. ${error.message ?? error.code}',
+      );
+    }
+
+    final removed = await _templates.removeSharedTemplate(
+      uid,
+      templateId,
+      force: true,
+    );
+    if (!removed) {
+      throw const TeamServiceException(
+        'You left the team, but its local copy could not be removed. '
+        'Open the app again to finish cleaning up.',
+      );
+    }
+  }
+
   Future<void> removeMember(String templateId, String memberUid) async {
     final uid = _requireUid();
     if (memberUid == uid) {

@@ -101,9 +101,11 @@ class ExportService {
     excel.rename('Sheet1', 'Records');
     final recordsSheet = excel['Records'];
     final columns = _questionColumns(data.questionsByVersion);
+    final shared = data.template.isShared;
     recordsSheet.appendRow([
       TextCellValue('Date'),
       TextCellValue('Version'),
+      if (shared) TextCellValue('Author'),
       ...columns.map((question) => TextCellValue(question.label)),
     ]);
 
@@ -111,7 +113,19 @@ class ExportService {
       recordsSheet.appendRow([
         DateCellValue.fromDateTime(record.createdAt),
         IntCellValue(record.templateVersion),
+        if (shared) TextCellValue(_authorLabel(record)),
         ...columns.map((question) => _cellValue(record.answers[question.id])),
+      ]);
+    }
+
+    if (shared) {
+      final notesSheet = excel['Notes'];
+      notesSheet.appendRow([TextCellValue('Shared team export')]);
+      notesSheet.appendRow([
+        TextCellValue(
+          'This file contains records created by other people. '
+          'Share it only with people who are allowed to see their data.',
+        ),
       ]);
     }
 
@@ -178,6 +192,13 @@ class ExportService {
       ]);
     }
     return excel;
+  }
+
+  String _authorLabel(FormRecord record) {
+    final name = record.authorName?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    final uid = record.authorUid?.trim();
+    return uid == null || uid.isEmpty ? 'Unknown author' : uid;
   }
 
   List<FormQuestion> _questionColumns(

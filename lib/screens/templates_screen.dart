@@ -5,7 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../models/form_template.dart';
+import '../providers/sync_provider.dart';
 import '../providers/template_provider.dart';
+import '../services/team_permissions.dart';
+import '../services/team_service.dart';
 import '../services/template_transfer_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/brand_logo.dart';
@@ -19,8 +22,10 @@ class TemplatesScreen extends StatefulWidget {
 
 class _TemplatesScreenState extends State<TemplatesScreen> {
   final TemplateTransferService _transfer = TemplateTransferService();
+  final TeamService _team = TeamService();
   bool _sharing = false;
   bool _importing = false;
+  bool _joining = false;
   bool _importDialogOpen = false;
 
   @override
@@ -33,9 +38,8 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _resumePendingImport() async {
@@ -76,6 +80,61 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
     } finally {
       if (mounted) setState(() => _importing = false);
     }
+  }
+
+  Future<void> _joinWithCode() async {
+    if (_joining) return;
+    final code = await showDialog<String>(
+      context: context,
+      builder: (context) => const _JoinWithCodeDialog(),
+    );
+    if (code == null || !mounted) return;
+
+    setState(() => _joining = true);
+    try {
+      final templateId = await _team.joinWithCode(code);
+      if (!mounted) return;
+      final sync = context.read<SyncProvider>();
+      final pulled = await sync.pullSharedNow();
+      if (!mounted) return;
+      if (!pulled) {
+        _showMessage(
+          sync.error ??
+              'Joined the team, but its data could not be downloaded yet.',
+        );
+        return;
+      }
+      final templates = context.read<TemplateProvider>();
+      await templates.load();
+      if (!mounted) return;
+      final joined = await templates.getTemplate(templateId);
+      _showMessage(
+        joined == null
+            ? 'Joined the team. Template added.'
+            : 'Joined ${joined.name}.',
+      );
+    } on TeamServiceException catch (error) {
+      _showMessage(error.message);
+    } catch (error) {
+      _showMessage('Could not join this team. $error');
+    } finally {
+      if (mounted) setState(() => _joining = false);
+    }
+  }
+
+  Widget _joinButton() {
+    return OutlinedButton.icon(
+      onPressed: _joining ? null : _joinWithCode,
+      icon: _joining
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.group_add_outlined, size: 18),
+      label: const Text('Join with code'),
+      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+    );
   }
 
   Future<void> _confirmImport(TemplateFile file) async {
@@ -171,14 +230,16 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
 
   Future<void> _delete(FormTemplate template) async {
     final recordCount = template.recordCount ?? 0;
+    final shared = template.isShared && template.shareRole == 'lead';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete template?'),
+        title: Text(shared ? 'Delete team template?' : 'Delete template?'),
         content: Text(
           'Delete "${template.name}"? '
           '$recordCount record${recordCount == 1 ? '' : 's'} will also be '
-          'deleted. Export first if you need a copy.',
+          'deleted. Export first if you need a copy.'
+          '${shared ? '\n\nMembers lose access after their next sync.' : ''}',
         ),
         actions: [
           TextButton(
@@ -207,6 +268,45 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _leaveTeam(FormTemplate template) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave team?'),
+        content: Text(
+          'Leave the team for "${template.name}"? This removes the shared '
+          'template and its records from this device. Records you already '
+          'saved stay on the team.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await _team.leaveTeam(template.id);
+      if (!mounted) return;
+      await context.read<TemplateProvider>().load();
+      if (!mounted) return;
+      await context.read<SyncProvider>().refresh();
+      _showMessage('Left ${template.name}.');
+    } on TeamServiceException catch (error) {
+      _showMessage(error.message);
+    } catch (error) {
+      _showMessage('Could not leave this team. $error');
+    }
   }
 
   @override
@@ -259,12 +359,17 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
                         onPressed: _importing ? null : _importTemplate,
-                        icon: const Icon(Icons.file_download_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.file_download_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Import template'),
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size(0, 48),
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      SizedBox(width: 240, child: _joinButton()),
                     ],
                   ),
                 ),
@@ -329,6 +434,8 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                     minimumSize: const Size.fromHeight(48),
                   ),
                 ),
+                const SizedBox(height: 10),
+                _joinButton(),
                 const SizedBox(height: 14),
                 ...templates.map(
                   (template) => Padding(
@@ -360,6 +467,10 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                           ),
                                     ),
                                   ),
+                                  _RoleBadge(
+                                    label: TeamPermissions.roleLabel(template),
+                                  ),
+                                  const SizedBox(width: 6),
                                   _TemplateVersionTag(
                                     version: template.version,
                                   ),
@@ -377,14 +488,24 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                           _rename(template);
                                         case 'delete':
                                           _delete(template);
+                                        case 'leave':
+                                          _leaveTeam(template);
                                       }
                                     },
                                     itemBuilder: (context) {
-                                      final owned =
-                                          !template.isShared ||
-                                          template.shareRole == 'lead';
+                                      if (template.isShared &&
+                                          template.shareRole == 'member') {
+                                        return const [
+                                          PopupMenuItem(
+                                            value: 'leave',
+                                            child: Text('Leave team'),
+                                          ),
+                                        ];
+                                      }
                                       return [
-                                        if (owned)
+                                        if (TeamPermissions.canEditTemplate(
+                                          template,
+                                        ))
                                           const PopupMenuItem(
                                             value: 'team',
                                             child: Text('Team'),
@@ -454,7 +575,10 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                 onPressed: _sharing
                                     ? null
                                     : () => _shareTemplate(template),
-                                icon: const Icon(Icons.share_outlined, size: 18),
+                                icon: const Icon(
+                                  Icons.share_outlined,
+                                  size: 18,
+                                ),
                                 label: const Text('Share'),
                                 style: OutlinedButton.styleFrom(
                                   minimumSize: const Size.fromHeight(48),
@@ -476,6 +600,67 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
   }
 }
 
+class _JoinWithCodeDialog extends StatefulWidget {
+  const _JoinWithCodeDialog();
+
+  @override
+  State<_JoinWithCodeDialog> createState() => _JoinWithCodeDialogState();
+}
+
+class _JoinWithCodeDialogState extends State<_JoinWithCodeDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final code = _controller.text.trim();
+    if (code.isEmpty) return;
+    Navigator.pop(context, code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Join with code'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.characters,
+            autocorrect: false,
+            enableSuggestions: false,
+            maxLength: TeamService.inviteLength,
+            decoration: const InputDecoration(
+              labelText: 'Invite code',
+              hintText: 'Paste the 20-character code',
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          Text(
+            'Codes are single use and expire after seven days.',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColors.muted),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        TextButton(onPressed: _submit, child: const Text('Join')),
+      ],
+    );
+  }
+}
+
 class _TemplateVersionTag extends StatelessWidget {
   const _TemplateVersionTag({required this.version});
 
@@ -493,6 +678,34 @@ class _TemplateVersionTag extends StatelessWidget {
         'v$version',
         style: Theme.of(context).textTheme.labelSmall
             ?.copyWith(color: AppColors.tealDark, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class _RoleBadge extends StatelessWidget {
+  const _RoleBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final (background, foreground) = switch (label) {
+      'Lead' => (AppColors.lime, AppColors.ink),
+      'Member' => (AppColors.tealSoft, AppColors.tealDark),
+      _ => (AppColors.surface, AppColors.muted),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+        border: label == 'Personal' ? Border.all(color: AppColors.line) : null,
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: foreground, fontWeight: FontWeight.w600),
       ),
     );
   }

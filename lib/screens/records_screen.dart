@@ -28,8 +28,11 @@ class _RecordsScreenState extends State<RecordsScreen> {
   @override
   void initState() {
     super.initState();
-    _loadTemplate();
-    context.read<RecordProvider>().loadRecords(widget.templateId);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _loadTemplate();
+      context.read<RecordProvider>().loadRecords(widget.templateId);
+    });
   }
 
   Future<void> _loadTemplate() async {
@@ -50,8 +53,11 @@ class _RecordsScreenState extends State<RecordsScreen> {
       _query = '';
       _template = null;
       _templateLoaded = false;
-      _loadTemplate();
-      context.read<RecordProvider>().loadRecords(widget.templateId);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _loadTemplate();
+        context.read<RecordProvider>().loadRecords(widget.templateId);
+      });
     }
   }
 
@@ -91,6 +97,15 @@ class _RecordsScreenState extends State<RecordsScreen> {
       'Dec',
     ];
     return '${date.day} ${months[date.month - 1]} ${date.year}';
+  }
+
+  String _metaLine(FormRecord record) {
+    final date = _formatDate(record.createdAt);
+    if (!record.isShared) return date;
+    final author = record.authorName?.trim();
+    return author == null || author.isEmpty
+        ? 'By unknown author · $date'
+        : 'By $author · $date';
   }
 
   String _summary(FormRecord record) {
@@ -221,7 +236,7 @@ class _RecordsScreenState extends State<RecordsScreen> {
                                       ),
                                       const SizedBox(height: 3),
                                       Text(
-                                        _formatDate(record.createdAt),
+                                        _metaLine(record),
                                         style: Theme.of(context)
                                             .textTheme
                                             .labelSmall

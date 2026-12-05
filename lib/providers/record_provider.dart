@@ -27,6 +27,8 @@ class RecordProvider extends ChangeNotifier {
 
   String? get error => _error;
 
+  String? get activeUid => _ownerUid;
+
   void applyRestoreGeneration(int generation) {
     if (_restoreGeneration == generation) return;
     _restoreGeneration = generation;

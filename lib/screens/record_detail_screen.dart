@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../models/form_template.dart';
 import '../providers/record_provider.dart';
 import '../providers/template_provider.dart';
+import '../services/team_permissions.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_card.dart';
 import '../widgets/screen_header.dart';
@@ -26,29 +28,31 @@ class RecordDetailScreen extends StatefulWidget {
 }
 
 class _RecordDetailScreenState extends State<RecordDetailScreen> {
-  String? _templateName;
+  FormTemplate? _template;
   bool _deleting = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   Future<void> _load() async {
     final provider = context.read<RecordProvider>();
     await Future.wait([
       provider.loadDetail(widget.templateId, widget.recordId),
-      _loadTemplateName(),
+      _loadTemplate(),
     ]);
   }
 
-  Future<void> _loadTemplateName() async {
+  Future<void> _loadTemplate() async {
     final template = await context.read<TemplateProvider>().getTemplate(
       widget.templateId,
     );
     if (!mounted) return;
-    setState(() => _templateName = template?.name);
+    setState(() => _template = template);
   }
 
   String _formatDate(DateTime date) {
@@ -76,12 +80,16 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
   }
 
   Future<void> _confirmDelete() async {
+    final shared = _template?.isShared == true;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete record?'),
-        content: const Text(
-          'This record will be removed from this device. This action cannot be undone.',
+        content: Text(
+          shared
+              ? 'This record will be removed for the whole team after the '
+                    'next sync. This action cannot be undone.'
+              : 'This record will be removed from this device. This action cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -149,6 +157,25 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
             }
 
             final record = details.record;
+            final activeUid = provider.activeUid;
+            final canEdit = TeamPermissions.canEditRecord(
+              record,
+              _template,
+              activeUid,
+            );
+            final canDelete = TeamPermissions.canDeleteRecord(
+              record,
+              _template,
+              activeUid,
+            );
+            final author = record.authorName?.trim();
+            final subtitle = [
+              _template?.name ?? 'Form',
+              if (record.isShared && author != null && author.isNotEmpty)
+                'By $author',
+              'version ${record.templateVersion}',
+              _formatDate(record.createdAt),
+            ].join(' · ');
             final name = details.questions
                 .where((question) => question.type.name == 'shortText')
                 .map((question) => record.answers[question.id])
@@ -162,8 +189,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
               children: [
                 ScreenHeader(
                   title: name,
-                  subtitle:
-                      '${_templateName ?? 'Form'} · version ${record.templateVersion} · ${_formatDate(record.createdAt)}',
+                  subtitle: subtitle,
                   trailing: StatusTag(status: record.syncStatus),
                 ),
                 const SizedBox(height: 16),
@@ -215,35 +241,38 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _deleting
-                            ? null
-                            : () => context.push(
-                                '/templates/${widget.templateId}/records/${widget.recordId}/edit',
-                              ),
-                        child: const Text('Edit'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _deleting ? null : _confirmDelete,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.error,
-                          side: const BorderSide(color: Color(0xFFE6B8B8)),
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                if (canEdit || canDelete)
+                  Row(
+                    children: [
+                      if (canEdit)
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _deleting
+                                ? null
+                                : () => context.push(
+                                    '/templates/${widget.templateId}/records/${widget.recordId}/edit',
+                                  ),
+                            child: const Text('Edit'),
                           ),
                         ),
-                        child: Text(_deleting ? 'Deleting...' : 'Delete'),
-                      ),
-                    ),
-                  ],
-                ),
+                      if (canEdit && canDelete) const SizedBox(width: 10),
+                      if (canDelete)
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _deleting ? null : _confirmDelete,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.error,
+                              side: const BorderSide(color: Color(0xFFE6B8B8)),
+                              minimumSize: const Size.fromHeight(48),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: Text(_deleting ? 'Deleting...' : 'Delete'),
+                          ),
+                        ),
+                    ],
+                  ),
               ],
             );
           },

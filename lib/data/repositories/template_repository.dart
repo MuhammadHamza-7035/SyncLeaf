@@ -28,6 +28,9 @@ class TemplateSyncItem {
     required this.updatedAt,
     required this.deleted,
     required this.status,
+    this.isShared = false,
+    this.shareRole,
+    this.sharedOwnerUid,
   });
 
   final String id;
@@ -36,6 +39,9 @@ class TemplateSyncItem {
   final String updatedAt;
   final bool deleted;
   final SyncStatus status;
+  final bool isShared;
+  final String? shareRole;
+  final String? sharedOwnerUid;
 }
 
 class CloudTemplateRestoreResult {
@@ -48,6 +54,24 @@ class CloudTemplateRestoreResult {
   final int restored;
   final int skipped;
   final Set<String> restoredIds;
+}
+
+class SharedTemplatePullResult {
+  const SharedTemplatePullResult({
+    required this.restored,
+    required this.skipped,
+    required this.removed,
+    required this.cloudDeleted,
+  });
+
+  final bool restored;
+  final bool skipped;
+
+  /// The local copy was deleted (or did not exist) and can be forgotten.
+  final bool removed;
+
+  /// The cloud document is a tombstone.
+  final bool cloudDeleted;
 }
 
 class TemplateRepository {
@@ -158,6 +182,211 @@ class TemplateRepository {
     );
   }
 
+  /// Upserts one shared template as synced and keeps every older local
+  /// version. Pending or failed local templates are never overwritten.
+  ///
+  /// A cloud tombstone removes the local copy (only when the local row is not
+  /// pending or failed). For the lead, the local member list is matched to the
+  /// cloud list so removed members disappear.
+  Future<SharedTemplatePullResult> pullSharedTemplate(
+    String uid,
+    SharedCloudTemplate template, {
+    required String role,
+    List<SharedCloudMember> members = const [],
+  }) async {
+    final db = await _database.database;
+    var restored = false;
+    var skipped = false;
+    var removed = false;
+
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'templates',
+        columns: const ['owner_uid', 'sync_status'],
+        where: 'id = ?',
+        whereArgs: [template.id],
+        limit: 1,
+      );
+
+      if (existing.isNotEmpty) {
+        final row = existing.first;
+        if (row['owner_uid'] != uid) {
+          skipped = true;
+          return;
+        }
+        final status = row['sync_status'];
+        if (status == SyncStatus.pending.name ||
+            status == SyncStatus.failed.name) {
+          skipped = true;
+          return;
+        }
+      }
+
+      if (template.deleted) {
+        await _deleteLocalTemplateRows(txn, uid, template.id);
+        removed = true;
+        return;
+      }
+
+      final version = template.effectiveVersion;
+      final updatedAt = normaliseCloudTimestamp(template.updatedAt);
+      final values = <String, Object?>{
+        'name': template.name,
+        'current_version': version,
+        'updated_at': updatedAt,
+        'sync_status': SyncStatus.synced.name,
+        'deleted': 0,
+        'is_shared': 1,
+        'share_role': role,
+        'shared_owner_uid': template.ownerUid,
+      };
+
+      if (existing.isEmpty) {
+        await txn.insert('templates', {
+          'id': template.id,
+          'owner_uid': uid,
+          ...values,
+        });
+      } else {
+        await txn.update(
+          'templates',
+          values,
+          where: 'id = ? AND owner_uid = ?',
+          whereArgs: [template.id, uid],
+        );
+      }
+
+      // Upsert cloud versions only; local versions the cloud did not return
+      // stay on the device.
+      for (final cloudVersion in template.versions) {
+        await txn.insert('template_versions', {
+          'template_id': template.id,
+          'owner_uid': uid,
+          'version': cloudVersion.version,
+          'questions_json': jsonEncode(
+            cloudVersion.questions.map(_questionToMap).toList(),
+          ),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+
+      if (role == 'lead') {
+        await _syncSharedMembers(txn, uid, template.id, members);
+      }
+      restored = true;
+    });
+
+    return SharedTemplatePullResult(
+      restored: restored,
+      skipped: skipped,
+      removed: removed,
+      cloudDeleted: template.deleted,
+    );
+  }
+
+  /// Deletes a shared template's local rows. Returns false when the row is
+  /// pending or failed, so an unsynced local change is never lost. A member
+  /// leaving can pass [force] because the cloud membership is already gone.
+  Future<bool> removeSharedTemplate(
+    String uid,
+    String templateId, {
+    bool force = false,
+  }) async {
+    final db = await _database.database;
+    var removed = false;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'templates',
+        columns: const ['sync_status'],
+        where: 'id = ? AND owner_uid = ?',
+        whereArgs: [templateId, uid],
+        limit: 1,
+      );
+      if (!force && rows.isNotEmpty) {
+        final status = rows.first['sync_status'];
+        if (status == SyncStatus.pending.name ||
+            status == SyncStatus.failed.name) {
+          return;
+        }
+      }
+      await _deleteLocalTemplateRows(txn, uid, templateId);
+      removed = true;
+    });
+    return removed;
+  }
+
+  Future<void> _syncSharedMembers(
+    DatabaseExecutor txn,
+    String uid,
+    String templateId,
+    List<SharedCloudMember> members,
+  ) async {
+    final keep = {for (final member in members) member.memberUid};
+    final existing = await txn.query(
+      'team_members',
+      columns: const ['member_uid'],
+      where: 'owner_uid = ? AND template_id = ?',
+      whereArgs: [uid, templateId],
+    );
+    for (final row in existing) {
+      final memberUid = row['member_uid'] as String;
+      if (keep.contains(memberUid)) continue;
+      await txn.delete(
+        'team_members',
+        where: 'owner_uid = ? AND template_id = ? AND member_uid = ?',
+        whereArgs: [uid, templateId, memberUid],
+      );
+    }
+
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final member in members) {
+      await txn.insert('team_members', {
+        'owner_uid': uid,
+        'template_id': templateId,
+        'member_uid': member.memberUid,
+        'display_name': member.displayName,
+        'role': member.role,
+        'updated_at': member.joinedAt ?? now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  Future<void> _deleteLocalTemplateRows(
+    DatabaseExecutor txn,
+    String uid,
+    String templateId,
+  ) async {
+    await txn.delete(
+      'record_drafts',
+      where: 'template_id = ? AND owner_uid = ?',
+      whereArgs: [templateId, uid],
+    );
+    await txn.delete(
+      'records',
+      where: 'template_id = ? AND owner_uid = ?',
+      whereArgs: [templateId, uid],
+    );
+    await txn.delete(
+      'template_versions',
+      where: 'template_id = ? AND owner_uid = ?',
+      whereArgs: [templateId, uid],
+    );
+    await txn.delete(
+      'team_members',
+      where: 'owner_uid = ? AND template_id = ?',
+      whereArgs: [uid, templateId],
+    );
+    await txn.delete(
+      'team_invites',
+      where: 'owner_uid = ? AND template_id = ?',
+      whereArgs: [uid, templateId],
+    );
+    await txn.delete(
+      'templates',
+      where: 'id = ? AND owner_uid = ?',
+      whereArgs: [templateId, uid],
+    );
+  }
+
   Future<List<FormTemplate>> getTemplates() async {
     final ownerUid = _database.ownerUid;
     if (ownerUid == null) return const [];
@@ -233,14 +462,21 @@ class TemplateRepository {
     final ownerUid = _database.ownerUid;
     if (ownerUid == null) return const [];
     final db = await _database.database;
+    // Personal templates and the lead's shared templates are uploadable. A
+    // member's shared template is a read-only copy and never uploaded.
+    final conditions = <String>[
+      'owner_uid = ?',
+      '(is_shared = 0 OR share_role = ?)',
+    ];
+    final args = <Object?>[ownerUid, 'lead'];
+    if (!includeAll) {
+      conditions.add('sync_status IN (?, ?)');
+      args.addAll([SyncStatus.pending.name, SyncStatus.failed.name]);
+    }
     final rows = await db.query(
       'templates',
-      where: includeAll
-          ? 'owner_uid = ?'
-          : 'owner_uid = ? AND sync_status IN (?, ?)',
-      whereArgs: includeAll
-          ? [ownerUid]
-          : [ownerUid, SyncStatus.pending.name, SyncStatus.failed.name],
+      where: conditions.join(' AND '),
+      whereArgs: args,
       orderBy: 'updated_at ASC',
     );
     return rows
@@ -255,6 +491,9 @@ class TemplateRepository {
               (status) => status.name == row['sync_status'],
               orElse: () => SyncStatus.pending,
             ),
+            isShared: row['is_shared'] == 1,
+            shareRole: row['share_role'] as String?,
+            sharedOwnerUid: row['shared_owner_uid'] as String?,
           ),
         )
         .toList();
@@ -288,22 +527,22 @@ class TemplateRepository {
   Future<void> markAllPending({Set<String> excludeIds = const {}}) async {
     final ownerUid = _requireOwner();
     final db = await _database.database;
-    if (excludeIds.isEmpty) {
-      await db.update(
-        'templates',
-        {'sync_status': SyncStatus.pending.name},
-        where: 'owner_uid = ?',
-        whereArgs: [ownerUid],
-      );
-      return;
+    final conditions = <String>[
+      'owner_uid = ?',
+      '(is_shared = 0 OR share_role = ?)',
+    ];
+    final args = <Object?>[ownerUid, 'lead'];
+    if (excludeIds.isNotEmpty) {
+      final excluded = excludeIds.toList(growable: false);
+      final placeholders = List.filled(excluded.length, '?').join(', ');
+      conditions.add('id NOT IN ($placeholders)');
+      args.addAll(excluded);
     }
-    final excluded = excludeIds.toList(growable: false);
-    final placeholders = List.filled(excluded.length, '?').join(', ');
     await db.update(
       'templates',
       {'sync_status': SyncStatus.pending.name},
-      where: 'owner_uid = ? AND id NOT IN ($placeholders)',
-      whereArgs: [ownerUid, ...excluded],
+      where: conditions.join(' AND '),
+      whereArgs: args,
     );
   }
 

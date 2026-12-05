@@ -14,6 +14,7 @@ B (functional): state with Provider (ChangeNotifier), never Riverpod or Bloc.
 Add a package only in the chunk that needs it, with `flutter pub add`.
 Never hand-write version numbers.
 Chunks N1 to N6 after B6 are new features. The Phase A mock-data rules do not apply to them.
+Chunks T2 to T6 add team templates.
 
 ## Visual rules
 - Design file: design/syncleaf.html. Never read all of it. Read only the part

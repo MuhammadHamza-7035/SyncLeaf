@@ -126,6 +126,37 @@ class _ExportSummaryScreenState extends State<ExportSummaryScreen> {
               subtitle: '${data.template.name} · local records',
             ),
             const SizedBox(height: 16),
+            if (data.template.isShared) ...[
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: AppColors.warningBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_outlined,
+                      size: 18,
+                      color: AppColors.warningInk,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "This file contains other people's data. Share it only "
+                        'with people who are allowed to see it.',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: AppColors.warningInk,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(

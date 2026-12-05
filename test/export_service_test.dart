@@ -151,4 +151,97 @@ void main() {
       }
     },
   );
+
+  test(
+    'shared exports add an Author column and an other-people warning',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'syncleaf_export_team_',
+      );
+      final database = AppDatabase(
+        factory: databaseFactoryFfi,
+        path: p.join(directory.path, 'export_team.db'),
+      );
+
+      try {
+        await database.activateUser('lead-user', displayName: 'Lee Lead');
+        final templateRepository = TemplateRepository(database: database);
+        final recordRepository = RecordRepository(database: database);
+        final template = await templateRepository.createTemplate(
+          id: 'team-export',
+          name: 'Team Export',
+          questions: const [
+            FormQuestion(
+              id: 'full_name',
+              label: 'Full name',
+              type: QuestionType.shortText,
+              required: true,
+            ),
+          ],
+        );
+        await templateRepository.setTemplateShared(
+          template.id,
+          'lead',
+          'lead-user',
+        );
+        await recordRepository.createRecord(
+          id: 'own-record',
+          templateId: template.id,
+          templateVersion: template.version,
+          answers: const {'full_name': 'Lee'},
+        );
+        final other = await recordRepository.createRecord(
+          id: 'other-record',
+          templateId: template.id,
+          templateVersion: template.version,
+          answers: const {'full_name': 'Mo'},
+        );
+        final db = await database.database;
+        await db.update(
+          'records',
+          {'author_uid': 'other-user', 'author_name': 'Other Person'},
+          where: 'id = ?',
+          whereArgs: [other.id],
+        );
+
+        final service = ExportService(
+          recordRepository: recordRepository,
+          templateRepository: templateRepository,
+          temporaryDirectoryProvider: () async => directory,
+          shareFile: (_) async {},
+        );
+        final data = await service.load(template.id);
+        expect(data.template.isShared, isTrue);
+        expect(
+          data.records.map((record) => record.authorName),
+          containsAll(['Lee Lead', 'Other Person']),
+        );
+
+        final file = await service.exportAndShare(data);
+        final workbook = Excel.decodeBytes(await file.readAsBytes());
+        final recordRows = workbook.tables['Records']!.rows;
+        expect(recordRows.first[2]?.value.toString(), 'Author');
+        expect(recordRows.first[3]?.value.toString(), 'Full name');
+        final otherRow = recordRows.firstWhere(
+          (row) => row[2]?.value.toString() == 'Other Person',
+        );
+        expect(otherRow[3]?.value.toString(), 'Mo');
+
+        final notesRows = workbook.tables['Notes']!.rows;
+        expect(
+          notesRows.any(
+            (row) =>
+                row[0]?.value.toString().contains(
+                  'records created by other people',
+                ) ??
+                false,
+          ),
+          isTrue,
+        );
+      } finally {
+        await database.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
 }

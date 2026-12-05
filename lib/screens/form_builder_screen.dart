@@ -6,6 +6,7 @@ import '../providers/template_provider.dart';
 import '../models/form_question.dart';
 import '../models/form_template.dart';
 import '../services/question_validator.dart';
+import '../services/team_permissions.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_card.dart';
@@ -205,6 +206,8 @@ class _FormBuilderScreenState extends State<FormBuilderScreen> {
     }
 
     final templateVersion = _template?.version ?? 1;
+    final readOnly =
+        _template != null && !TeamPermissions.canEditTemplate(_template!);
     return Scaffold(
       appBar: AppBar(),
       body: SafeArea(
@@ -213,43 +216,92 @@ class _FormBuilderScreenState extends State<FormBuilderScreen> {
           children: [
             ScreenHeader(
               title: _displayName,
-              subtitle: 'Version $templateVersion · drag the handle to reorder',
+              subtitle: readOnly
+                  ? 'Version $templateVersion · read-only'
+                  : 'Version $templateVersion · drag the handle to reorder',
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _nameController,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Form name',
-                hintText: 'Enter a form name',
+            if (readOnly) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: AppColors.warningBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.lock_outline,
+                      size: 18,
+                      color: AppColors.warningInk,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Read-only team template. Only the team lead can change '
+                        'its questions or name.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppColors.warningInk,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            ReorderableListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              itemCount: _questions.length,
-              onReorderItem: _reorderQuestions,
-              itemBuilder: (context, index) {
-                final question = _questions[index];
-                return Padding(
+            ],
+            const SizedBox(height: 16),
+            if (readOnly) ...[
+              Text(
+                _nameController.text,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 14),
+              for (final question in _questions) ...[
+                _ReadOnlyQuestion(
                   key: ValueKey(question.id),
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _QuestionEditor(
-                    question: question,
-                    index: index,
-                    onDelete: () => _deleteQuestion(question),
-                    onChanged: () => setState(() {}),
-                  ),
-                );
-              },
-            ),
-            AppSecondaryButton(
-              label: 'Add question',
-              icon: Icons.add,
-              onPressed: _addQuestion,
-            ),
+                  question: question,
+                ),
+                const SizedBox(height: 10),
+              ],
+            ] else ...[
+              TextField(
+                controller: _nameController,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Form name',
+                  hintText: 'Enter a form name',
+                ),
+              ),
+              const SizedBox(height: 14),
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                itemCount: _questions.length,
+                onReorderItem: _reorderQuestions,
+                itemBuilder: (context, index) {
+                  final question = _questions[index];
+                  return Padding(
+                    key: ValueKey(question.id),
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _QuestionEditor(
+                      question: question,
+                      index: index,
+                      onDelete: () => _deleteQuestion(question),
+                      onChanged: () => setState(() {}),
+                    ),
+                  );
+                },
+              ),
+              AppSecondaryButton(
+                label: 'Add question',
+                icon: Icons.add,
+                onPressed: _addQuestion,
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
@@ -263,17 +315,62 @@ class _FormBuilderScreenState extends State<FormBuilderScreen> {
                     child: const Text('Preview'),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: AppPrimaryButton(
-                    label: 'Save template',
-                    onPressed: _save,
+                if (!readOnly) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: AppPrimaryButton(
+                      label: 'Save template',
+                      onPressed: _save,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ReadOnlyQuestion extends StatelessWidget {
+  const _ReadOnlyQuestion({super.key, required this.question});
+
+  final _QuestionDraft question;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = question.options
+        .map((controller) => controller.text.trim())
+        .where((option) => option.isNotEmpty)
+        .toList();
+    return AppCard(
+      padding: const EdgeInsets.all(13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            question.labelController.text.trim().isEmpty
+                ? 'New question'
+                : question.labelController.text.trim(),
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            _questionTypeLabel(question.type),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: AppColors.muted),
+          ),
+          if (options.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              options.join(' · '),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColors.muted),
+            ),
+          ],
+        ],
       ),
     );
   }

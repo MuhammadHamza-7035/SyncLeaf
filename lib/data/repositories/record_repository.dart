@@ -49,6 +49,15 @@ class RecordRepository {
 
   final AppDatabase _database;
 
+  /// Records the active user may upload: their own records, plus every record
+  /// of a template where they are the lead (so the lead can tombstone another
+  /// member's record). A NULL author counts as the active user for personal
+  /// rows created before the author columns existed.
+  static const _uploadableRecordFilter =
+      '(author_uid = ? OR (author_uid IS NULL AND is_shared = 0) '
+      'OR template_id IN (SELECT id FROM templates '
+      'WHERE owner_uid = ? AND is_shared = 1 AND share_role = ?))';
+
   /// Upserts cloud records as synced after their templates exist locally.
   ///
   /// Local-only rows and pending or failed rows always win. Records whose
@@ -123,6 +132,106 @@ class RecordRepository {
       });
 
       if (didRestore) {
+        restored++;
+        restoredIds.add(record.id);
+      } else {
+        skipped++;
+      }
+    }
+
+    return CloudRecordRestoreResult(
+      restored: restored,
+      skipped: skipped,
+      restoredIds: restoredIds,
+    );
+  }
+
+  /// Applies the records of one shared template.
+  ///
+  /// Pending and failed local rows always win. A cloud tombstone is applied
+  /// only to a synced local row; a pending row keeps its answers. Records whose
+  /// template is not available locally are skipped.
+  Future<CloudRecordRestoreResult> pullSharedRecords(
+    String uid,
+    List<SharedCloudRecord> records,
+  ) async {
+    final db = await _database.database;
+    var restored = 0;
+    var skipped = 0;
+    final restoredIds = <String>{};
+
+    for (final record in records) {
+      var didApply = false;
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'records',
+          columns: const ['owner_uid', 'sync_status'],
+          where: 'id = ?',
+          whereArgs: [record.id],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final row = existing.first;
+          if (row['owner_uid'] != uid) return;
+          final status = row['sync_status'];
+          if (status == SyncStatus.pending.name ||
+              status == SyncStatus.failed.name) {
+            return;
+          }
+        }
+
+        final templateRows = await txn.query(
+          'templates',
+          columns: const ['id'],
+          where: 'id = ? AND owner_uid = ? AND deleted = 0',
+          whereArgs: [record.templateId, uid],
+          limit: 1,
+        );
+        if (templateRows.isEmpty) return;
+
+        if (record.deleted) {
+          if (existing.isEmpty) return;
+          await txn.update(
+            'records',
+            {
+              'deleted': 1,
+              'sync_status': SyncStatus.synced.name,
+              'updated_at': normaliseCloudTimestamp(record.updatedAt),
+            },
+            where: 'id = ? AND owner_uid = ?',
+            whereArgs: [record.id, uid],
+          );
+          didApply = true;
+          return;
+        }
+
+        final values = <String, Object?>{
+          'template_id': record.templateId,
+          'owner_uid': uid,
+          'template_version': record.templateVersion,
+          'answers_json': jsonEncode(record.answers),
+          'created_at': normaliseCloudTimestamp(record.createdAt),
+          'updated_at': normaliseCloudTimestamp(record.updatedAt),
+          'sync_status': SyncStatus.synced.name,
+          'deleted': 0,
+          'author_uid': record.authorUid,
+          'author_name': record.authorName,
+          'is_shared': 1,
+        };
+        if (existing.isEmpty) {
+          await txn.insert('records', {'id': record.id, ...values});
+        } else {
+          await txn.update(
+            'records',
+            values,
+            where: 'id = ? AND owner_uid = ?',
+            whereArgs: [record.id, uid],
+          );
+        }
+        didApply = true;
+      });
+
+      if (didApply) {
         restored++;
         restoredIds.add(record.id);
       } else {
@@ -367,14 +476,16 @@ class RecordRepository {
     final ownerUid = _database.ownerUid;
     if (ownerUid == null) return const [];
     final db = await _database.database;
+    final conditions = <String>['owner_uid = ?', _uploadableRecordFilter];
+    final args = <Object?>[ownerUid, ownerUid, ownerUid, 'lead'];
+    if (!includeAll) {
+      conditions.add('sync_status IN (?, ?)');
+      args.addAll([SyncStatus.pending.name, SyncStatus.failed.name]);
+    }
     final rows = await db.query(
       'records',
-      where: includeAll
-          ? 'owner_uid = ?'
-          : 'owner_uid = ? AND sync_status IN (?, ?)',
-      whereArgs: includeAll
-          ? [ownerUid]
-          : [ownerUid, SyncStatus.pending.name, SyncStatus.failed.name],
+      where: conditions.join(' AND '),
+      whereArgs: args,
       orderBy: 'created_at ASC',
     );
     final items = <RecordSyncItem>[];
@@ -422,22 +533,19 @@ class RecordRepository {
   Future<void> markAllPending({Set<String> excludeIds = const {}}) async {
     final ownerUid = _requireOwner();
     final db = await _database.database;
-    if (excludeIds.isEmpty) {
-      await db.update(
-        'records',
-        {'sync_status': SyncStatus.pending.name},
-        where: 'owner_uid = ?',
-        whereArgs: [ownerUid],
-      );
-      return;
+    final conditions = <String>['owner_uid = ?', _uploadableRecordFilter];
+    final args = <Object?>[ownerUid, ownerUid, ownerUid, 'lead'];
+    if (excludeIds.isNotEmpty) {
+      final excluded = excludeIds.toList(growable: false);
+      final placeholders = List.filled(excluded.length, '?').join(', ');
+      conditions.add('id NOT IN ($placeholders)');
+      args.addAll(excluded);
     }
-    final excluded = excludeIds.toList(growable: false);
-    final placeholders = List.filled(excluded.length, '?').join(', ');
     await db.update(
       'records',
       {'sync_status': SyncStatus.pending.name},
-      where: 'owner_uid = ? AND id NOT IN ($placeholders)',
-      whereArgs: [ownerUid, ...excluded],
+      where: conditions.join(' AND '),
+      whereArgs: args,
     );
   }
 

@@ -226,16 +226,87 @@ class SyncProvider extends ChangeNotifier {
     return _lastRestoreReport;
   }
 
+  /// Pulls team data on demand, for example after joining a team. The restore
+  /// gate is honoured: a fresh account restores first, then pulls.
+  Future<bool> pullSharedNow() async {
+    final ownerUid = _ownerUid;
+    if (ownerUid == null || _syncing || _restoring) return false;
+    if (!_restoreComplete) {
+      return _attemptRestore(ownerUid);
+    }
+    if (!_isOnline) {
+      _message = _restoreMessage;
+      _error = null;
+      notifyListeners();
+      return false;
+    }
+
+    _restoring = true;
+    _message = 'Checking team updates...';
+    _error = null;
+    notifyListeners();
+    try {
+      final report = await _restoreService.pullShared(ownerUid);
+      if (ownerUid != _ownerUid) return false;
+      _restoreGeneration++;
+      final changed =
+          report.templates > 0 ||
+          report.records > 0 ||
+          report.removedTemplates > 0;
+      _message = changed ? 'Team data updated.' : 'Team data is up to date.';
+      await refresh();
+      return true;
+    } catch (error) {
+      if (ownerUid == _ownerUid) {
+        // A failed pull closes the gate again, so uploads stay blocked until
+        // the next complete restore/pull succeeds.
+        _restoreComplete = false;
+        await _clearRestoreFlag(ownerUid);
+        _error = 'Could not pull team data. $error';
+        _message = null;
+      }
+      return false;
+    } finally {
+      _restoring = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _pullSharedData(String ownerUid) async {
+    await _restoreService.pullShared(ownerUid);
+    if (ownerUid != _ownerUid) return;
+    _restoreGeneration++;
+    await refresh();
+  }
+
   Future<SharedPreferences> _getPreferences() async {
     return _preferences ??= await SharedPreferences.getInstance();
+  }
+
+  Future<void> _clearRestoreFlag(String ownerUid) async {
+    try {
+      final preferences = await _getPreferences();
+      await preferences.setBool('$_restorePrefix$ownerUid', false);
+    } catch (_) {
+      // The in-memory gate is already closed.
+    }
   }
 
   Future<void> _onConnectivityChanged(List<ConnectivityResult> results) async {
     final wasOnline = _isOnline;
     _isOnline = results.any((result) => result != ConnectivityResult.none);
     notifyListeners();
-    if (!wasOnline && _isOnline && _retryAutomatically) {
+    if (wasOnline || !_isOnline) return;
+
+    final ownerUid = _ownerUid;
+    if (ownerUid == null) return;
+    if (!_restoreComplete) {
+      await _attemptRestore(ownerUid);
+    } else if (_retryAutomatically) {
+      // Upload first, then pull, exactly like a manual sync.
       await _requestSync(automatic: true);
+    } else {
+      await pullSharedNow();
     }
   }
 
@@ -355,13 +426,21 @@ class SyncProvider extends ChangeNotifier {
         notifyListeners();
         final report = await _service.uploadPending(ownerUid);
         await refresh();
+        try {
+          await _pullSharedData(ownerUid);
+        } catch (_) {
+          _restoreComplete = false;
+          await _clearRestoreFlag(ownerUid);
+          rethrow;
+        }
         if (report.failed == 0 && report.deferred == 0 && _queue.isEmpty) {
           final preferences = await _getPreferences();
           await preferences.setBool('$_firstSyncPrefix$ownerUid', true);
         }
         if (report.failed > 0) {
+          final reason = report.failureMessage ?? 'Retry when connected.';
           _message =
-              '${report.succeeded} uploaded; ${report.failed} failed. Retry when connected.';
+              '${report.succeeded} uploaded; ${report.failed} failed. $reason';
         } else if (report.deferred > 0) {
           _message =
               'A change arrived during upload; sending the latest version.';
@@ -382,8 +461,17 @@ class SyncProvider extends ChangeNotifier {
     }
   }
 
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     unawaited(_connectivitySubscription?.cancel());
     super.dispose();
   }
