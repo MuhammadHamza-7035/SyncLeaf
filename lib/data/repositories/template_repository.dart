@@ -499,15 +499,6 @@ class TemplateRepository {
         .toList();
   }
 
-  Future<List<FormQuestion>> getAllQuestions(String templateId) async {
-    final versions = await getVersions(templateId);
-    final questions = <FormQuestion>[];
-    for (final version in versions) {
-      questions.addAll(await getQuestions(templateId, version));
-    }
-    return questions;
-  }
-
   Future<bool> setSyncStatus(
     String id,
     SyncStatus status, {

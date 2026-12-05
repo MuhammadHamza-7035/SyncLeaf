@@ -720,9 +720,6 @@ class CloudRestoreService {
     );
   }
 
-  /// Alias for [pullShared], so callers can say "upload first, then pull".
-  Future<SharedPullReport> pull(String uid) => pullShared(uid);
-
   Future<void> _deleteSharedIndex(String uid, String templateId) async {
     final reader = _sharedReader;
     if (reader is! SharedIndexCleaner) return;

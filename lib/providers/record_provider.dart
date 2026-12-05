@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/repositories/record_repository.dart';
-import '../models/form_question.dart';
 import '../models/form_record.dart';
 
 class RecordProvider extends ChangeNotifier {
@@ -214,7 +213,4 @@ class RecordProvider extends ChangeNotifier {
       return false;
     }
   }
-
-  List<FormQuestion> questionsFor(FormRecord record) =>
-      _details[record.id]?.questions ?? const [];
 }

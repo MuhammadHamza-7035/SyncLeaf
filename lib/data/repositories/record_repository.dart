@@ -246,21 +246,6 @@ class RecordRepository {
     );
   }
 
-  Future<int?> getCurrentTemplateVersion(String templateId) async {
-    final ownerUid = _database.ownerUid;
-    if (ownerUid == null) return null;
-    final db = await _database.database;
-    final rows = await db.query(
-      'templates',
-      columns: const ['current_version'],
-      where: 'id = ? AND owner_uid = ? AND deleted = 0',
-      whereArgs: [templateId, ownerUid],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return rows.first['current_version'] as int;
-  }
-
   Future<List<FormQuestion>> getQuestions(
     String templateId,
     int version,
