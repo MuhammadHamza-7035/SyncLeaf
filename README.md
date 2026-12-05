@@ -4,15 +4,34 @@ An offline-first form builder and field data collection app, built with Flutter 
 
 ## Features
 
-- **Form builder:** create reusable templates with short text, long text, number, date and checkbox questions; reorder, duplicate and preview them.
+- **Form builder:** create reusable templates with short text, long text, number, date, checkbox and single-choice questions; reorder, duplicate, preview, rename and delete them.
 - **Template versioning:** changing the questions of a template that has records creates a new version, so older records keep their original structure.
+- **Template files:** share a template as a `.syncleaf.json` file and import it on another device. Only the structure is shared, never records. Imports are validated before anything is saved.
 - **Offline data entry:** input validation and automatic draft saving.
 - **Record management:** search, view, edit and delete records.
-- **Summary and export:** totals, checkbox percentages and number statistics, exported to Excel (`.xlsx`).
+- **Summary and export:** totals, per-option percentages and number statistics, exported to Excel (`.xlsx`).
 - **Cloud sync:** uploads to Cloud Firestore with pending, synced and failed statuses, automatic retry and a manual **Retry now** button.
 - **Restore from cloud:** downloads your templates and records on a new or reinstalled device, while keeping local unsynced changes.
 - **Team templates:** a lead shares a template with a team using single-use invite codes. Members collect records into the same form, see who wrote each record, and can leave the team; only the author edits a record, and only the author or the lead deletes one.
 - **Security:** email/password sign-in and account registration, encrypted local database and optional app lock (biometrics or device PIN).
+
+## Architecture
+
+SyncLeaf is a layered, offline-first app. Screens talk to Providers, Providers use Repositories, and Repositories store data in an encrypted local database that is synced to Firestore.
+
+```text
+Screens and widgets        what the user sees
+        |
+Providers (ChangeNotifier) hold state and update the screens
+        |
+Repositories               read and write templates and records
+        |
+Encrypted SQLite           source of truth on the device
+        |
+Sync and restore services  upload pending changes, download team and cloud data
+        |
+Cloud Firestore            per-user data, shared team templates, security rules
+```
 
 ## Tech stack
 
@@ -25,7 +44,7 @@ An offline-first form builder and field data collection app, built with Flutter 
 | Cloud | `firebase_core`, `firebase_auth`, `cloud_firestore` |
 | Connectivity and settings | `connectivity_plus`, `shared_preferences` |
 | App lock | `local_auth` |
-| Export | `excel`, `share_plus`, `path_provider` |
+| Export and sharing | `excel`, `share_plus`, `path_provider`, `file_picker` |
 | Testing | `flutter_test`, `sqflite_common_ffi` |
 | Font | Inter (bundled) |
 
@@ -35,18 +54,20 @@ An offline-first form builder and field data collection app, built with Flutter 
 
 - Flutter SDK
 - An Android device or emulator
-- A Firebase project
-- [Firebase CLI](https://firebase.google.com/docs/cli) and FlutterFire CLI
 
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/<your-username>/syncleaf.git
+git clone https://github.com/MuhammadHamza-7035/syncleaf.git
 cd syncleaf
 flutter pub get
 ```
 
-### 2. Connect Firebase
+### 2. Firebase
+
+**Option A: use the project's existing Firebase.** The repository includes the Firebase configuration, so `flutter run` connects to it directly. Create your own account with **Create account** on the sign-in screen.
+
+**Option B: use your own Firebase project.** You also need the [Firebase CLI](https://firebase.google.com/docs/cli):
 
 ```bash
 firebase login
@@ -57,10 +78,10 @@ flutterfire configure
 Then, in the Firebase console:
 
 1. Enable **Email/Password** under Authentication.
-2. Optionally add a user under **Authentication > Users**, or create one in the app from the **Create account** link on the sign-in screen.
-3. Create a **Firestore Database**.
+2. Create a **Firestore Database**.
+3. Optionally add a user under **Authentication > Users**, or create one in the app.
 
-Publish the security rules, which limit each user to their own data:
+Publish the security rules, which limit personal data to its owner and control team access:
 
 ```bash
 firebase deploy --project <your-project-id> --only firestore:rules
@@ -93,10 +114,11 @@ lib/
   providers/        App state
   router/           Routes
   screens/          App screens
-  services/         Authentication, sync, export and app lock
+  services/         Authentication, sync, restore, teams, export and app lock
   theme/            Colors and theme
   widgets/          Shared UI components
 assets/fonts/       Inter font files
+assets/icon/        Launcher icon sources
 test/               Automated tests
 firestore.rules     Cloud access rules
 ```
@@ -122,20 +144,13 @@ When the lead shares a template, the existing personal cloud copy is removed so 
 | Manage invites and members | No | Yes | No |
 | Leave the team | No | No (delete instead) | Yes |
 
-The records list and detail screen show the author for shared records. Exports of shared templates include an **Author** column and a warning that the file contains other people's data.
+The records list and detail screen show the author for shared records. Exports of shared templates include an **Author** column and a warning that the file contains other people's data. These rules are enforced by the Firestore security rules as well as in the app.
 
 ## Limitations
 
 - Sync does not run in the background while the app is closed.
 - Exported Excel files are **not encrypted**.
-- Drafts are device-local, so a device swap loses in-progress forms.
-- Personal cloud deletes are not tombstoned: restore cannot apply remote personal deletions, and a stale device can resurrect deleted personal data.
-- An older app restores an unknown question type as short text.
 - Two accounts on the same phone cannot both hold the same shared template. Test with two phones, or a phone and an emulator.
 - Removing a member cannot erase data already on their phone or exported from it.
-- Team tombstones and old template versions stay in Firestore.
-- The lead is the only administrator. There is no co-lead.
 - Members can see and export all team records, not just their own.
-- Lost invite codes are not recoverable. The lead creates a new one.
 - Developed for Android; other platforms are not verified.
-- This is an academic project and has not been audited for use with real patient data.
