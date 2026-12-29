@@ -52,8 +52,8 @@ Cloud Firestore            per-user data, shared team templates, security rules
 
 ### Requirements
 
-- Flutter SDK
-- An Android device or emulator
+- Flutter SDK.
+- An Android device or emulator.
 
 ### 1. Clone and install
 
